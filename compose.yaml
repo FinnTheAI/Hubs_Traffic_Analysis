@@ -6,7 +6,7 @@ services:
       APP_DATABASE_URL: sqlite:////app/backend/data/traffic.db
       APP_STORAGE_ROOT: /app/backend/storage
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend/data:/app/backend/data
       - ./backend/storage:/app/backend/storage

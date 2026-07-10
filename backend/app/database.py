@@ -49,21 +49,43 @@ class Database:
             for name, sql_type in required_columns.items()
             if name not in existing_columns
         }
-        if not missing_columns:
-            self._record_schema_version(1)
-            return
-
-        if self.sqlite_path and self.sqlite_path.is_file():
+        if missing_columns and self.sqlite_path and self.sqlite_path.is_file():
             backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v1")
             if not backup_path.exists():
                 copy2(self.sqlite_path, backup_path)
 
-        with self.engine.begin() as connection:
-            for name, sql_type in missing_columns.items():
-                connection.execute(
-                    text(f"ALTER TABLE area_profiles ADD COLUMN {name} {sql_type}")
-                )
+        if missing_columns:
+            with self.engine.begin() as connection:
+                for name, sql_type in missing_columns.items():
+                    connection.execute(
+                        text(f"ALTER TABLE area_profiles ADD COLUMN {name} {sql_type}")
+                    )
         self._record_schema_version(1)
+        self._migrate_capture_task_window()
+
+    def _migrate_capture_task_window(self) -> None:
+        with self.engine.connect() as connection:
+            inspector = inspect(connection)
+            if "capture_tasks" not in inspector.get_table_names():
+                self._record_schema_version(2)
+                return
+            existing = {column["name"] for column in inspector.get_columns("capture_tasks")}
+        required = {
+            "start_time": "VARCHAR(5) NOT NULL DEFAULT '00:00'",
+            "end_time": "VARCHAR(5) NOT NULL DEFAULT '23:45'",
+        }
+        missing = {name: kind for name, kind in required.items() if name not in existing}
+        if missing and self.sqlite_path and self.sqlite_path.is_file():
+            backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v2")
+            if not backup_path.exists():
+                copy2(self.sqlite_path, backup_path)
+        if missing:
+            with self.engine.begin() as connection:
+                for name, sql_type in missing.items():
+                    connection.execute(
+                        text(f"ALTER TABLE capture_tasks ADD COLUMN {name} {sql_type}")
+                    )
+        self._record_schema_version(2)
 
     def _record_schema_version(self, version: int) -> None:
         with self.engine.begin() as connection:

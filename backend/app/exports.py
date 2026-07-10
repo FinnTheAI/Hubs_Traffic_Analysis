@@ -55,6 +55,11 @@ def _manifest_row(item: CaptureItem, hub_names: dict[int, str]) -> dict:
         "validation_status": item.validation_status or "",
         "storage_key": item.storage_key or "",
         "content_type": item.content_type or "",
+        "image_width": 1024 if item.storage_key else "",
+        "image_height": 1024 if item.storage_key else "",
+        "traffic": 1 if item.storage_key else "",
+        "http_status": item.http_status or "",
+        "provider_code": item.provider_code or "",
         "file_size": item.file_size or "",
         "sha256": item.sha256 or "",
         "error_summary": item.error_summary or "",
@@ -67,6 +72,14 @@ def _csv_bytes(rows: list[dict], fieldnames: list[str]) -> bytes:
     writer.writeheader()
     writer.writerows(rows)
     return output.getvalue().encode("utf-8-sig")
+
+
+def _file_sha256(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 class ExportBuilder:
@@ -116,8 +129,12 @@ class ExportBuilder:
             "capture_date": task.capture_date.isoformat(),
             "timezone": task.timezone,
             "interval_minutes": task.interval_minutes,
+            "start_time": task.start_time,
+            "end_time": task.end_time,
             "status": task.status,
             "expected_count": task.expected_count,
+            "created_by": "admin",
+            "export_schema_version": 1,
             "item_counts": dict(Counter(item.status for item in task.items)),
             "snapshots": [
                 {
@@ -142,8 +159,8 @@ class ExportBuilder:
 
         output_dir = self._storage_root / "exports" / f"task-{task.id}"
         output_dir.mkdir(parents=True, exist_ok=True)
-        output_path = output_dir / f"{root_name}.zip"
-        temporary_path = output_path.with_suffix(".tmp")
+        output_path = output_dir / f"{root_name}_导出-{artifact.id}.zip"
+        temporary_path = output_dir / f".{artifact.id}.tmp"
         with zipfile.ZipFile(temporary_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(f"{root_name}/manifest.csv", _csv_bytes(rows, fieldnames))
             archive.writestr(
@@ -231,6 +248,8 @@ def create_exports_router(database: Database, storage_root: Path, timezone: str)
         path = storage_root / artifact.storage_key
         if not path.is_file():
             raise HTTPException(status_code=404, detail="导出包文件不存在")
+        if path.stat().st_size != artifact.file_size or _file_sha256(path) != artifact.sha256:
+            raise HTTPException(status_code=409, detail="导出包校验失败，请重新生成")
         record_audit(
             session,
             action="export.downloaded",

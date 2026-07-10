@@ -17,16 +17,19 @@ from app.settings import Settings
 def main() -> int:
     parser = argparse.ArgumentParser(description="Safe capture-day readiness check")
     parser.add_argument("--date", required=True, type=date.fromisoformat)
+    parser.add_argument("--expected-items", type=int)
     args = parser.parse_args()
 
     settings = Settings()
     database = Database(settings.database_url)
     with database.session_factory() as session:
-        task = session.scalar(
+        tasks = session.scalars(
             select(CaptureTask)
             .where(CaptureTask.capture_date == args.date)
             .options(selectinload(CaptureTask.items), selectinload(CaptureTask.snapshots))
-        )
+        ).all()
+        active_tasks = [task for task in tasks if task.status in {"scheduled", "running"}]
+        task = active_tasks[0] if len(active_tasks) == 1 else None
 
     heartbeat_path = Path(settings.storage_root) / "worker-heartbeat.json"
     worker_age = None
@@ -41,9 +44,13 @@ def main() -> int:
     free_bytes = shutil.disk_usage(settings.storage_root).free
     checks = {
         "task_exists": task is not None,
+        "exactly_one_active_task": len(active_tasks) == 1,
         "task_status_valid": bool(task and task.status in {"scheduled", "running"}),
-        "expected_count_960": bool(task and task.expected_count == 960),
-        "capture_items_960": bool(task and len(task.items) == 960),
+        "expected_count_matches_items": bool(task and task.expected_count == len(task.items)),
+        "requested_item_count_matches": bool(
+            task
+            and (args.expected_items is None or len(task.items) == args.expected_items)
+        ),
         "hub_snapshots_10": bool(task and len(task.snapshots) == 10),
         "worker_online": worker_age is not None and worker_age <= 15,
         "static_map_key_configured": Settings.configured(settings.amap_web_service_key),
@@ -58,6 +65,18 @@ def main() -> int:
         "worker_heartbeat_age_seconds": round(worker_age, 1) if worker_age is not None else None,
         "disk_free_gb": round(free_bytes / 1024**3, 1),
         "checks": checks,
+        "security_warnings": [
+            label
+            for label, unsafe in {
+                "APP_ADMIN_PASSWORD仍为示例值（仅允许本机访问）": (
+                    settings.admin_password == "change-this-before-production"
+                ),
+                "APP_SESSION_SECRET仍为示例值（仅允许本机访问）": (
+                    settings.session_secret == "change-this-to-a-long-random-value"
+                ),
+            }.items()
+            if unsafe
+        ],
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ok"] else 2

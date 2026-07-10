@@ -3,6 +3,7 @@ import io
 import json
 import zipfile
 from datetime import datetime, time
+from hashlib import sha256
 from io import BytesIO
 from zoneinfo import ZoneInfo
 
@@ -75,10 +76,15 @@ def test_running_daily_task_exports_current_images_and_full_manifest(tmp_path):
         export_response = client.post(f"/api/tasks/{task['id']}/exports")
         artifact = client.get(export_response.json()["status_url"]).json()
         archive_response = client.get(artifact["download_url"])
+        second_export = client.post(f"/api/tasks/{task['id']}/exports").json()
+        second_artifact = client.get(second_export["status_url"]).json()
+        first_archive_again = client.get(artifact["download_url"])
 
     assert export_response.status_code == 202
     assert artifact["status"] == "ready"
     assert len(artifact["sha256"]) == 64
+    assert second_artifact["download_url"] != artifact["download_url"]
+    assert sha256(first_archive_again.content).hexdigest() == artifact["sha256"]
     with zipfile.ZipFile(io.BytesIO(archive_response.content)) as archive:
         names = archive.namelist()
         root = f"{capture_date.isoformat()}_枢纽路况"

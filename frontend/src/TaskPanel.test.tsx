@@ -18,6 +18,8 @@ test("completed task exposes progress, captured images, and export download", as
           capture_date: "2099-03-01",
           timezone: "Asia/Hong_Kong",
           interval_minutes: 15,
+          start_time: "00:00",
+          end_time: "23:45",
           status: "completed",
           expected_count: 96,
           created_at: "2099-02-01T00:00:00+08:00",
@@ -63,6 +65,8 @@ test("completed task exposes progress, captured images, and export download", as
         capture_date: "2099-03-01",
         timezone: "Asia/Hong_Kong",
         interval_minutes: 15,
+        start_time: "00:00",
+        end_time: "23:45",
         status: "completed",
         expected_count: 96,
         created_at: "2099-02-01T00:00:00+08:00"

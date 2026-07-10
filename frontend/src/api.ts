@@ -64,10 +64,10 @@ export const api = {
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/calibration`, { method: "POST" }),
   confirmCalibration: (hubId: number) =>
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/calibration/confirm`, { method: "POST" }),
-  createTasks: (dates: string[], hubIds: number[]) =>
+  createTasks: (dates: string[], hubIds: number[], startTime: string, endTime: string) =>
     apiFetch<CaptureTask[]>("/api/tasks", {
       method: "POST",
-      body: JSON.stringify({ dates, hub_ids: hubIds })
+      body: JSON.stringify({ dates, hub_ids: hubIds, start_time: startTime, end_time: endTime })
     }),
   createExport: (taskId: number) =>
     apiFetch<ExportArtifact>(`/api/tasks/${taskId}/exports`, { method: "POST" }),

@@ -108,3 +108,39 @@ def test_scheduled_task_can_be_cancelled(tmp_path):
     assert detail["item_counts"] == {"cancelled": 96}
     assert "task.created" in audit_actions
     assert "task.cancelled" in audit_actions
+
+
+def test_duplicate_active_task_for_same_date_is_rejected(tmp_path):
+    settings = Settings(
+        auth_required=False,
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+    with TestClient(create_app(settings)) as client:
+        hub = client.get("/api/hubs").json()[0]
+        client.put(
+            f"/api/hubs/{hub['id']}/area",
+            json={"west": 113.25, "south": 22.98, "east": 113.27, "north": 23.0},
+        )
+        with client.app.state.database.session_factory() as session:
+            session.query(AreaProfile).one().calibration_status = "calibrated"
+            session.commit()
+        payload = {
+            "dates": ["2099-02-02"],
+            "hub_ids": [hub["id"]],
+            "start_time": "10:30",
+            "end_time": "22:30",
+        }
+        first = client.post("/api/tasks", json=payload)
+        duplicate = client.post("/api/tasks", json=payload)
+        task = first.json()[0]
+        items = client.get(f"/api/tasks/{task['id']}/items?limit=100").json()
+
+    assert first.status_code == 201
+    assert task["start_time"] == "10:30"
+    assert task["end_time"] == "22:30"
+    assert task["expected_count"] == 49
+    assert len(items) == 49
+    assert items[0]["scheduled_at"].endswith("10:30:00")
+    assert items[-1]["scheduled_at"].endswith("22:30:00")
+    assert duplicate.status_code == 409

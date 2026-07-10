@@ -90,7 +90,7 @@ npm run build
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe scripts\preflight.py --date 2026-07-11
+.\.venv\Scripts\python.exe scripts\preflight.py --date 2026-07-11 --expected-items 490
 ```
 
 ## 核心原则

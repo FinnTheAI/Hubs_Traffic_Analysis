@@ -66,3 +66,19 @@ def test_static_map_error_is_readable_and_does_not_expose_key():
 
     assert "USERKEY_PLAT_NOMATCH" in str(error.value)
     assert "web-secret-key" not in str(error.value)
+
+
+def test_network_timeout_becomes_retryable_safe_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("request with key=web-secret-key timed out", request=request)
+
+    client = AmapStaticMapClient(
+        key="web-secret-key",
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(AmapStaticMapError) as error:
+        client.download(StaticMapRequest(center_lng=114.4244, center_lat=30.6062, zoom=15))
+
+    assert "网络" in str(error.value)
+    assert "web-secret-key" not in str(error.value)

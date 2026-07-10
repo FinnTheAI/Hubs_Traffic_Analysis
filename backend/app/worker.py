@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.amap import AmapStaticMapClient, AmapStaticMapError, StaticMapRequest
@@ -30,6 +30,7 @@ class CaptureWorker:
         max_qps: int,
         sleep: Callable[[float], None] = time_module.sleep,
         monotonic: Callable[[], float] = time_module.monotonic,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._database = database
         self._amap_client = amap_client
@@ -39,6 +40,7 @@ class CaptureWorker:
         self._sleep = sleep
         self._monotonic = monotonic
         self._last_request_at: float | None = None
+        self._clock = clock or (lambda: datetime.now(self._zone))
 
     def _rate_limit(self) -> None:
         now = self._monotonic()
@@ -49,7 +51,7 @@ class CaptureWorker:
         self._last_request_at = self._monotonic()
 
     def run_once(self, *, now: datetime | None = None, limit: int = 10) -> int:
-        current = now or datetime.now(self._zone)
+        current = now or self._clock()
         database_now = current.replace(tzinfo=None)
         self._recover_stale_leases(current)
         with self._database.session_factory() as session:
@@ -106,12 +108,37 @@ class CaptureWorker:
     def _process_item(self, item_id: int, current: datetime) -> None:
         database_now = current.replace(tzinfo=None)
         with self._database.session_factory() as session:
+            claim = session.execute(
+                update(CaptureItem)
+                .where(
+                    CaptureItem.id == item_id,
+                    or_(
+                        and_(
+                            CaptureItem.status == "pending",
+                            CaptureItem.scheduled_at <= database_now,
+                        ),
+                        and_(
+                            CaptureItem.status == "retrying",
+                            CaptureItem.next_attempt_at <= database_now,
+                        ),
+                    ),
+                )
+                .values(
+                    status="running",
+                    attempt_count=CaptureItem.attempt_count + 1,
+                    lease_until=database_now + timedelta(minutes=2),
+                )
+            )
+            if claim.rowcount != 1:
+                session.rollback()
+                return
+            session.commit()
             item = session.scalar(
                 select(CaptureItem)
                 .where(CaptureItem.id == item_id)
                 .options(selectinload(CaptureItem.task))
             )
-            if item is None or item.status not in {"pending", "retrying"}:
+            if item is None:
                 return
             scheduled_at = item.scheduled_at
             if scheduled_at.tzinfo is None:
@@ -136,11 +163,6 @@ class CaptureWorker:
                 session.commit()
                 return
 
-            item.status = "running"
-            item.attempt_count += 1
-            item.lease_until = database_now + timedelta(minutes=2)
-            session.commit()
-
             try:
                 self._rate_limit()
                 image = self._amap_client.download(
@@ -151,7 +173,7 @@ class CaptureWorker:
                         traffic=True,
                     )
                 )
-                captured_at = current
+                captured_at = self._clock()
                 filename = (
                     f"{_safe_filename(snapshot.hub_name)}_"
                     f"{scheduled_at:%Y-%m-%d_%H-%M}_实际{captured_at:%H-%M-%S}.png"
@@ -179,6 +201,8 @@ class CaptureWorker:
                 item.captured_at = captured_at.replace(tzinfo=None)
                 item.storage_key = storage_key.as_posix()
                 item.content_type = image.content_type
+                item.http_status = 200
+                item.provider_code = "OK"
                 item.validation_status = validation_status
                 item.file_size = len(image.content)
                 item.sha256 = image.sha256
@@ -187,6 +211,8 @@ class CaptureWorker:
                 item.lease_until = None
             except AmapStaticMapError as exc:
                 self._record_failure(item, current, deadline, str(exc))
+            except OSError:
+                self._record_failure(item, current, deadline, "本地存储暂时失败")
 
             self._update_task_status(session, item.task, database_now)
             session.commit()

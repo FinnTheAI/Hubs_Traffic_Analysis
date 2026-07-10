@@ -59,6 +59,8 @@ class CaptureTask(Base):
     capture_date: Mapped[date] = mapped_column(Date)
     timezone: Mapped[str] = mapped_column(String(60))
     interval_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    start_time: Mapped[str] = mapped_column(String(5), default="00:00")
+    end_time: Mapped[str] = mapped_column(String(5), default="23:45")
     status: Mapped[str] = mapped_column(String(30), default="scheduled")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

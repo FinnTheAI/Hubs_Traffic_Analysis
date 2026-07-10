@@ -30,12 +30,18 @@ def main() -> int:
     print("采集Worker已启动；按 Ctrl+C 停止。")
     try:
         while True:
-            processed = worker.run_once(limit=50)
+            error_type = None
+            try:
+                processed = worker.run_once(limit=50)
+            except Exception as exc:
+                processed = 0
+                error_type = type(exc).__name__
             heartbeat.write_text(
                 json.dumps(
                     {
                         "updated_at": datetime.now(ZoneInfo(settings.timezone)).isoformat(),
                         "processed_in_last_cycle": processed,
+                        "last_cycle_error_type": error_type,
                     },
                     ensure_ascii=False,
                 ),
@@ -51,4 +57,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

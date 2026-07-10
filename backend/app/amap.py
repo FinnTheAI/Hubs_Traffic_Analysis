@@ -43,16 +43,19 @@ class AmapStaticMapClient:
         self._client = httpx.Client(transport=transport, timeout=timeout_seconds)
 
     def download(self, request: StaticMapRequest) -> StaticMapImage:
-        response = self._client.get(
-            self.endpoint,
-            params={
-                "key": self._key,
-                "location": f"{request.center_lng:.6f},{request.center_lat:.6f}",
-                "zoom": str(request.zoom),
-                "size": f"{request.width}*{request.height}",
-                "traffic": "1" if request.traffic else "0",
-            },
-        )
+        try:
+            response = self._client.get(
+                self.endpoint,
+                params={
+                    "key": self._key,
+                    "location": f"{request.center_lng:.6f},{request.center_lat:.6f}",
+                    "zoom": str(request.zoom),
+                    "size": f"{request.width}*{request.height}",
+                    "traffic": "1" if request.traffic else "0",
+                },
+            )
+        except httpx.RequestError as exc:
+            raise AmapStaticMapError("高德静态地图网络请求失败，将在采集窗口内重试。") from exc
         content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
         if response.status_code != 200 or not content_type.startswith("image/"):
             provider_detail = ""

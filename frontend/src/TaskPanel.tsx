@@ -13,6 +13,8 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
 }) {
   const [candidateDate, setCandidateDate] = useState("");
   const [dates, setDates] = useState<string[]>([]);
+  const [startTime, setStartTime] = useState("00:00");
+  const [endTime, setEndTime] = useState("23:45");
   const calibratedIds = useMemo(
     () => hubs.filter((hub) => hub.area?.calibration_status === "calibrated").map((hub) => hub.id),
     [hubs]
@@ -33,6 +35,21 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
   }, [onTasksChanged]);
 
   useEffect(() => {
+    if (!selectedTask) return;
+    const taskId = selectedTask.id;
+    const timer = window.setInterval(async () => {
+      try {
+        const [detail, nextItems] = await Promise.all([api.task(taskId), api.taskItems(taskId)]);
+        setSelectedTask(detail);
+        setItems(nextItems);
+      } catch (error) {
+        setMessage((error as Error).message);
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [selectedTask?.id]);
+
+  useEffect(() => {
     if (!artifact || artifact.status !== "pending") return;
     const timer = window.setInterval(async () => {
       try { setArtifact(await api.exportStatus(artifact.status_url)); }
@@ -44,7 +61,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
   const createTasks = async () => {
     setBusy(true); setMessage("");
     try {
-      await api.createTasks(dates, selectedHubIds);
+      await api.createTasks(dates, selectedHubIds, startTime, endTime);
       setDates([]); await onTasksChanged();
       setMessage("典型日任务已创建；关闭浏览器后，后台采集仍会继续。");
     } catch (error) { setMessage((error as Error).message); }
@@ -75,11 +92,13 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
     (hubFilter === "all" || item.hub_id === Number(hubFilter))
     && (statusFilter === "all" || item.status === statusFilter)
   );
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  const slotCount = Math.max(0, Math.floor((minutes(endTime) - minutes(startTime)) / 15) + 1);
 
   return (
     <section className="task-page">
       <header className="panel-heading"><div>
-        <span className="eyebrow">15分钟颗粒度 · 00:00—23:45</span>
+        <span className="eyebrow">15分钟颗粒度 · 自定义采集时段</span>
         <h2>典型日采集任务</h2><p>每个日期独立生成日任务和 ZIP 归档，页面每 15 秒自动刷新。</p>
       </div></header>
       <div className="planner-card">
@@ -93,6 +112,11 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
             <button key={date} className="chip" onClick={() => setDates(dates.filter((item) => item !== date))}>{date} ×</button>
           ))}</div>
         </div>
+        <div className="time-window">
+          <label>开始时间 <input type="time" step="900" value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label>
+          <label>结束时间 <input type="time" step="900" value={endTime} onChange={(event) => setEndTime(event.target.value)} /></label>
+          <span>含首尾，共 {slotCount} 个时刻/枢纽</span>
+        </div>
         <div className="hub-checklist">
           <label className="select-all"><input type="checkbox" checked={calibratedIds.length > 0 && selectedHubIds.length === calibratedIds.length} onChange={(event) => setSelectedHubIds(event.target.checked ? calibratedIds : [])} />选择全部已校准枢纽</label>
           {hubs.map((hub) => {
@@ -103,13 +127,13 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
             </label>;
           })}
         </div>
-        <div className="estimate">预计生成 <strong>{dates.length * selectedHubIds.length * 96}</strong> 张图片</div>
-        <button disabled={busy || dates.length === 0 || selectedHubIds.length === 0} onClick={createTasks}>创建典型日任务</button>
+        <div className="estimate">预计生成 <strong>{dates.length * selectedHubIds.length * slotCount}</strong> 张图片</div>
+        <button disabled={busy || dates.length === 0 || selectedHubIds.length === 0 || slotCount === 0} onClick={createTasks}>创建典型日任务</button>
         {message && <p className="inline-message">{message}</p>}
       </div>
       <div className="task-list">
         {tasks.map((task) => <article key={task.id}>
-          <div><strong>{task.capture_date}</strong><span>{task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
+          <div><strong>{task.capture_date}</strong><span>{task.start_time}–{task.end_time} · {task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
           <span className={`status-pill ${task.status}`}>{statusLabels[task.status] ?? task.status}</span>
           <button className="secondary" onClick={() => void openTask(task.id)}>查看详情</button>
           {task.status === "scheduled" && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}

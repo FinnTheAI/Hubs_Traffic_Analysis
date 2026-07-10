@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
@@ -18,6 +18,17 @@ from app.models import CaptureItem, CaptureTask, Hub, TaskHubSnapshot
 class TaskCreate(BaseModel):
     dates: list[date] = Field(min_length=1)
     hub_ids: list[int] = Field(min_length=1)
+    start_time: time = time(0, 0)
+    end_time: time = time(23, 45)
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "TaskCreate":
+        for value in (self.start_time, self.end_time):
+            if value.second or value.microsecond or value.minute % 15:
+                raise ValueError("开始和结束时间必须对齐到15分钟刻度")
+        if self.start_time > self.end_time:
+            raise ValueError("开始时间不能晚于结束时间")
+        return self
 
 
 def _task_payload(task: CaptureTask) -> dict:
@@ -26,6 +37,8 @@ def _task_payload(task: CaptureTask) -> dict:
         "capture_date": task.capture_date.isoformat(),
         "timezone": task.timezone,
         "interval_minutes": task.interval_minutes,
+        "start_time": task.start_time,
+        "end_time": task.end_time,
         "status": task.status,
         "created_at": task.created_at,
         "started_at": task.started_at,
@@ -110,16 +123,33 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 detail=f"以下枢纽尚未完成范围校准：{'、'.join(uncalibrated)}",
             )
 
+        duplicate_dates = set(
+            session.scalars(
+                select(CaptureTask.capture_date).where(
+                    CaptureTask.capture_date.in_(capture_dates),
+                    CaptureTask.status.in_(("scheduled", "running")),
+                )
+            ).all()
+        )
+        if duplicate_dates:
+            labels = "、".join(sorted(value.isoformat() for value in duplicate_dates))
+            raise HTTPException(status_code=409, detail=f"以下日期已有活动任务：{labels}")
+
         created_tasks: list[CaptureTask] = []
         now = datetime.now(zone)
+        start_minutes = task_input.start_time.hour * 60 + task_input.start_time.minute
+        end_minutes = task_input.end_time.hour * 60 + task_input.end_time.minute
+        slot_count = (end_minutes - start_minutes) // 15 + 1
         for capture_date in capture_dates:
             task = CaptureTask(
                 capture_date=capture_date,
                 timezone=timezone,
                 interval_minutes=15,
+                start_time=task_input.start_time.strftime("%H:%M"),
+                end_time=task_input.end_time.strftime("%H:%M"),
                 status="scheduled",
                 created_at=now,
-                expected_count=96 * len(hub_ids),
+                expected_count=slot_count * len(hub_ids),
             )
             session.add(task)
             session.flush()
@@ -155,10 +185,11 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                     CaptureItem(
                         task_id=task.id,
                         hub_id=hub.id,
-                        scheduled_at=midnight + timedelta(minutes=slot * 15),
+                        scheduled_at=midnight
+                        + timedelta(minutes=start_minutes + slot * 15),
                         status="pending",
                     )
-                    for slot in range(96)
+                    for slot in range(slot_count)
                 )
             created_tasks.append(task)
             record_audit(

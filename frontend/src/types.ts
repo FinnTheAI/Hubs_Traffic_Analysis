@@ -42,6 +42,8 @@ export type CaptureTask = {
   capture_date: string;
   timezone: string;
   interval_minutes: number;
+  start_time: string;
+  end_time: string;
   status: string;
   expected_count: number;
   created_at: string;
