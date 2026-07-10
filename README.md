@@ -17,6 +17,8 @@
 
 当前版本只采集图片，不采集或导出矢量交通数据。完整需求、设计决策和验收标准见 [项目说明](docs/PROJECT_SPEC.md)，分阶段工作安排见 [实施计划](docs/IMPLEMENTATION_PLAN.md)，面向管理层的简版说明见 [项目技术路径与开发路线](docs/LEADERSHIP_BRIEF.md)。第一次使用高德开放平台时，请跟随 [高德 Key 设置指南](docs/AMAP_SETUP_GUIDE.md)，不要把真实 Key 发到聊天、截图或提交到 Git。
 
+2026-07-11 的正式采集请直接查看 [十枢纽采集运行单](docs/RUNBOOK_2026-07-11.md)。
+
 ## 当前状态
 
 - 需求与总体方案：已确认

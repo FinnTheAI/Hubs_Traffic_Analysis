@@ -33,9 +33,11 @@ def main() -> int:
 
     heartbeat_path = Path(settings.storage_root) / "worker-heartbeat.json"
     worker_age = None
+    worker_error = None
     if heartbeat_path.is_file():
         heartbeat = json.loads(heartbeat_path.read_text(encoding="utf-8"))
         updated_at = datetime.fromisoformat(heartbeat["updated_at"])
+        worker_error = heartbeat.get("last_cycle_error_type")
         worker_age = (
             datetime.now(ZoneInfo(settings.timezone)) - updated_at
         ).total_seconds()
@@ -53,6 +55,7 @@ def main() -> int:
         ),
         "hub_snapshots_10": bool(task and len(task.snapshots) == 10),
         "worker_online": worker_age is not None and worker_age <= 15,
+        "worker_last_cycle_healthy": worker_error is None,
         "static_map_key_configured": Settings.configured(settings.amap_web_service_key),
         "disk_free_over_5gb": free_bytes >= 5 * 1024**3,
     }

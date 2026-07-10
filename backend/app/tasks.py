@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.audit import record_audit
@@ -152,7 +153,13 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 expected_count=slot_count * len(hub_ids),
             )
             session.add(task)
-            session.flush()
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                session.rollback()
+                raise HTTPException(
+                    status_code=409, detail=f"日期 {capture_date.isoformat()} 已有活动任务"
+                ) from exc
 
             for hub_id in hub_ids:
                 hub = hubs_by_id[hub_id]

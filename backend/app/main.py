@@ -94,11 +94,16 @@ def create_app(
                     datetime.now(ZoneInfo(app_settings.timezone)) - updated_at
                 ).total_seconds()
                 worker_status = {
-                    "status": "online" if age_seconds <= 15 else "stale",
+                    "status": (
+                        "error"
+                        if heartbeat.get("last_cycle_error_type")
+                        else "online" if age_seconds <= 15 else "stale"
+                    ),
                     "updated_at": updated_at.isoformat(),
                     "processed_in_last_cycle": int(
                         heartbeat.get("processed_in_last_cycle", 0)
                     ),
+                    "last_cycle_error_type": heartbeat.get("last_cycle_error_type"),
                 }
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
                 worker_status["status"] = "invalid"

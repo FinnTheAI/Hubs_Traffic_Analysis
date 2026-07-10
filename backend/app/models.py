@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -54,6 +65,14 @@ class AreaProfile(Base):
 
 class CaptureTask(Base):
     __tablename__ = "capture_tasks"
+    __table_args__ = (
+        Index(
+            "uq_capture_tasks_active_date",
+            "capture_date",
+            unique=True,
+            sqlite_where=text("status IN ('scheduled', 'running')"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     capture_date: Mapped[date] = mapped_column(Date)
