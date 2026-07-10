@@ -9,7 +9,9 @@ $RunDir = Join-Path $ProjectRoot ".run"
 if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot ".env"))) { throw "Missing .env in project root." }
 if (-not (Test-Path -LiteralPath $Python)) { throw "Backend virtual environment is missing; follow README setup first." }
 New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
-foreach ($PidFile in Get-ChildItem -LiteralPath $RunDir -Filter "*.pid" -ErrorAction SilentlyContinue) {
+foreach ($ProcessName in @("api", "worker", "keep-awake")) {
+  $PidFile = Get-Item -LiteralPath (Join-Path $RunDir "$ProcessName.pid") -ErrorAction SilentlyContinue
+  if (-not $PidFile) { continue }
   $ExistingId = [int](Get-Content -LiteralPath $PidFile.FullName)
   $Existing = Get-Process -Id $ExistingId -ErrorAction SilentlyContinue
   if ($Existing -and $Existing.Path -eq $Python) { throw "Project process $ExistingId is already running. Use stop-local.ps1 first." }
