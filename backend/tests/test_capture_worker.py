@@ -56,6 +56,7 @@ def test_worker_captures_due_item_and_exposes_it_through_task_api(tmp_path):
             "/api/tasks",
             json={"dates": [capture_date.isoformat()], "hub_ids": [hub["id"]]},
         ).json()[0]
+        client.post(f"/api/tasks/{task['id']}/snapshots/{hub['id']}/confirm")
 
         worker = CaptureWorker(
             database=app.state.database,
@@ -128,6 +129,7 @@ def test_worker_retries_three_times_within_window_then_marks_item_missing(tmp_pa
             "/api/tasks",
             json={"dates": [capture_date.isoformat()], "hub_ids": [hub["id"]]},
         ).json()[0]
+        client.post(f"/api/tasks/{task['id']}/snapshots/{hub['id']}/confirm")
         worker = CaptureWorker(
             database=app.state.database,
             amap_client=amap_client,
@@ -191,6 +193,7 @@ def test_new_worker_recovers_an_expired_lease_after_process_crash(tmp_path):
             "/api/tasks",
             json={"dates": [capture_date.isoformat()], "hub_ids": [hub["id"]]},
         ).json()[0]
+        client.post(f"/api/tasks/{task['id']}/snapshots/{hub['id']}/confirm")
         midnight = datetime.combine(capture_date, time.min, tzinfo=zone)
         crashed_worker = CaptureWorker(
             database=app.state.database,

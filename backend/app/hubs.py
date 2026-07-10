@@ -1,6 +1,6 @@
 from collections.abc import Generator
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -25,12 +25,19 @@ SEED_HUBS = [
     ("广州东站", "广州", "铁路站", 113.3240, 23.1500),
 ]
 
+IMAGE_SIZES = {
+    "1:1": (1024, 1024),
+    "4:3": (1024, 768),
+    "16:9": (1024, 576),
+}
+
 
 class AreaInput(BaseModel):
     west: float
     south: float
     east: float
     north: float
+    aspect_ratio: Literal["1:1", "4:3", "16:9"] = "1:1"
 
 
 def seed_hubs(database: Database) -> None:
@@ -67,6 +74,9 @@ def area_payload(area: AreaProfile | None) -> dict | None:
         "actual_south": area.actual_south,
         "actual_east": area.actual_east,
         "actual_north": area.actual_north,
+        "aspect_ratio": area.aspect_ratio,
+        "image_width": area.image_width,
+        "image_height": area.image_height,
         "calibration_status": area.calibration_status,
         "calibrated_at": area.calibrated_at,
         "changed_pixel_ratio": area.changed_pixel_ratio,
@@ -120,8 +130,16 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
         if hub is None:
             raise HTTPException(status_code=404, detail="枢纽不存在")
         try:
-            selected_bounds = Bounds(**area_input.model_dump())
-            view = map_view_for_bounds(selected_bounds)
+            image_width, image_height = IMAGE_SIZES[area_input.aspect_ratio]
+            selected_bounds = Bounds(
+                west=area_input.west,
+                south=area_input.south,
+                east=area_input.east,
+                north=area_input.north,
+            )
+            view = map_view_for_bounds(
+                selected_bounds, width=image_width, height=image_height
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -134,6 +152,9 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
             "actual_south": view.actual_bounds.south,
             "actual_east": view.actual_bounds.east,
             "actual_north": view.actual_bounds.north,
+            "aspect_ratio": area_input.aspect_ratio,
+            "image_width": image_width,
+            "image_height": image_height,
             "calibration_status": "pending",
             "calibrated_at": None,
             "calibration_base_key": None,

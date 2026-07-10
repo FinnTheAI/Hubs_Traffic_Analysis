@@ -55,7 +55,15 @@ export const api = {
   taskItems: (taskId: number) => apiFetch<CaptureItem[]>(`/api/tasks/${taskId}/items?limit=2000`),
   cancelTask: (taskId: number) =>
     apiFetch<CaptureTask>(`/api/tasks/${taskId}/cancel`, { method: "POST" }),
-  saveArea: (hubId: number, area: Pick<AreaProfile, "west" | "south" | "east" | "north">) =>
+  confirmTaskRange: (taskId: number, hubId: number) =>
+    apiFetch<{ task_status: string; confirmed_count: number; expected_count: number }>(
+      `/api/tasks/${taskId}/snapshots/${hubId}/confirm`,
+      { method: "POST" }
+    ),
+  saveArea: (
+    hubId: number,
+    area: Pick<AreaProfile, "west" | "south" | "east" | "north" | "aspect_ratio">
+  ) =>
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/area`, {
       method: "PUT",
       body: JSON.stringify(area)

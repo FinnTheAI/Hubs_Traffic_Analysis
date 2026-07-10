@@ -86,6 +86,66 @@ class Database:
                         text(f"ALTER TABLE capture_tasks ADD COLUMN {name} {sql_type}")
                     )
         self._record_schema_version(2)
+        self._migrate_aspect_ratio_and_confirmation()
+
+    def _migrate_aspect_ratio_and_confirmation(self) -> None:
+        required_by_table = {
+            "area_profiles": {
+                "aspect_ratio": "VARCHAR(5) NOT NULL DEFAULT '1:1'",
+                "image_width": "INTEGER NOT NULL DEFAULT 1024",
+                "image_height": "INTEGER NOT NULL DEFAULT 1024",
+            },
+            "task_hub_snapshots": {
+                "aspect_ratio": "VARCHAR(5) NOT NULL DEFAULT '1:1'",
+                "image_width": "INTEGER NOT NULL DEFAULT 1024",
+                "image_height": "INTEGER NOT NULL DEFAULT 1024",
+                "confirmed_at": "DATETIME",
+            },
+        }
+        missing_by_table: dict[str, dict[str, str]] = {}
+        with self.engine.connect() as connection:
+            inspector = inspect(connection)
+            tables = set(inspector.get_table_names())
+            for table, required in required_by_table.items():
+                if table not in tables:
+                    continue
+                existing = {column["name"] for column in inspector.get_columns(table)}
+                missing_by_table[table] = {
+                    name: sql_type
+                    for name, sql_type in required.items()
+                    if name not in existing
+                }
+        if any(missing_by_table.values()) and self.sqlite_path and self.sqlite_path.is_file():
+            backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v3")
+            if not backup_path.exists():
+                copy2(self.sqlite_path, backup_path)
+        with self.engine.begin() as connection:
+            for table, missing in missing_by_table.items():
+                for name, sql_type in missing.items():
+                    connection.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+                    )
+        self._record_schema_version(3)
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE capture_tasks SET status = 'awaiting_confirmation' "
+                    "WHERE status = 'scheduled' AND EXISTS ("
+                    "SELECT 1 FROM task_hub_snapshots "
+                    "WHERE task_hub_snapshots.task_id = capture_tasks.id "
+                    "AND task_hub_snapshots.confirmed_at IS NULL)"
+                )
+            )
+            connection.execute(text("DROP INDEX IF EXISTS uq_capture_tasks_active_date"))
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_capture_tasks_active_date "
+                    "ON capture_tasks(capture_date) "
+                    "WHERE status IN "
+                    "('awaiting_confirmation', 'scheduled', 'running')"
+                )
+            )
+        self._record_schema_version(4)
 
     def _record_schema_version(self, version: int) -> None:
         with self.engine.begin() as connection:

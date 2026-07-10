@@ -62,6 +62,8 @@ def create_calibration_router(
             "center_lng": area.center_lng,
             "center_lat": area.center_lat,
             "zoom": area.zoom,
+            "width": area.image_width,
+            "height": area.image_height,
         }
         try:
             base_image = amap_client.download(StaticMapRequest(**request_values, traffic=False))

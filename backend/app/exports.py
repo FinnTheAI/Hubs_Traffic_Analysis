@@ -42,7 +42,12 @@ def _artifact_payload(artifact: ExportArtifact) -> dict:
     return payload
 
 
-def _manifest_row(item: CaptureItem, hub_names: dict[int, str]) -> dict:
+def _manifest_row(
+    item: CaptureItem,
+    hub_names: dict[int, str],
+    image_sizes: dict[int, tuple[int, int]],
+) -> dict:
+    image_width, image_height = image_sizes.get(item.hub_id, (1024, 1024))
     return {
         "item_id": item.id,
         "task_id": item.task_id,
@@ -55,8 +60,8 @@ def _manifest_row(item: CaptureItem, hub_names: dict[int, str]) -> dict:
         "validation_status": item.validation_status or "",
         "storage_key": item.storage_key or "",
         "content_type": item.content_type or "",
-        "image_width": 1024 if item.storage_key else "",
-        "image_height": 1024 if item.storage_key else "",
+        "image_width": image_width if item.storage_key else "",
+        "image_height": image_height if item.storage_key else "",
         "traffic": 1 if item.storage_key else "",
         "http_status": item.http_status or "",
         "provider_code": item.provider_code or "",
@@ -114,8 +119,12 @@ class ExportBuilder:
     def _build_archive(self, task: CaptureTask, artifact: ExportArtifact) -> None:
         root_name = f"{task.capture_date.isoformat()}_枢纽路况"
         hub_names = {snapshot.hub_id: snapshot.hub_name for snapshot in task.snapshots}
+        image_sizes = {
+            snapshot.hub_id: (snapshot.image_width, snapshot.image_height)
+            for snapshot in task.snapshots
+        }
         rows = [
-            _manifest_row(item, hub_names)
+            _manifest_row(item, hub_names, image_sizes)
             for item in sorted(task.items, key=lambda value: (value.scheduled_at, value.hub_id))
         ]
         failures = [
@@ -152,6 +161,10 @@ class ExportBuilder:
                     "actual_south": snapshot.actual_south,
                     "actual_east": snapshot.actual_east,
                     "actual_north": snapshot.actual_north,
+                    "aspect_ratio": snapshot.aspect_ratio,
+                    "image_width": snapshot.image_width,
+                    "image_height": snapshot.image_height,
+                    "confirmed_at": _iso(snapshot.confirmed_at),
                 }
                 for snapshot in task.snapshots
             ],

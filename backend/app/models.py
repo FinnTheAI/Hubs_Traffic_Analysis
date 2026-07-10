@@ -53,6 +53,9 @@ class AreaProfile(Base):
     actual_south: Mapped[float] = mapped_column(Float)
     actual_east: Mapped[float] = mapped_column(Float)
     actual_north: Mapped[float] = mapped_column(Float)
+    aspect_ratio: Mapped[str] = mapped_column(String(5), default="1:1")
+    image_width: Mapped[int] = mapped_column(Integer, default=1024)
+    image_height: Mapped[int] = mapped_column(Integer, default=1024)
     calibration_status: Mapped[str] = mapped_column(String(20), default="pending")
     calibrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     calibration_base_key: Mapped[str | None] = mapped_column(String(300))
@@ -70,7 +73,9 @@ class CaptureTask(Base):
             "uq_capture_tasks_active_date",
             "capture_date",
             unique=True,
-            sqlite_where=text("status IN ('scheduled', 'running')"),
+            sqlite_where=text(
+                "status IN ('awaiting_confirmation', 'scheduled', 'running')"
+            ),
         ),
     )
 
@@ -114,9 +119,13 @@ class TaskHubSnapshot(Base):
     actual_south: Mapped[float] = mapped_column(Float)
     actual_east: Mapped[float] = mapped_column(Float)
     actual_north: Mapped[float] = mapped_column(Float)
+    aspect_ratio: Mapped[str] = mapped_column(String(5), default="1:1")
+    image_width: Mapped[int] = mapped_column(Integer, default=1024)
+    image_height: Mapped[int] = mapped_column(Integer, default=1024)
     calibration_base_key: Mapped[str] = mapped_column(String(300))
     calibration_traffic_key: Mapped[str] = mapped_column(String(300))
     calibration_changed_pixel_ratio: Mapped[float] = mapped_column(Float)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     task: Mapped[CaptureTask] = relationship(back_populates="snapshots")
 

@@ -46,6 +46,7 @@ def test_static_map_download_returns_verified_traffic_image():
     assert observed_request is not None
     assert observed_request.url.params["traffic"] == "1"
     assert observed_request.url.params["size"] == "1024*1024"
+    assert observed_request.url.params["scale"] == "1"
     assert observed_request.url.params["key"] == "web-secret-key"
 
 

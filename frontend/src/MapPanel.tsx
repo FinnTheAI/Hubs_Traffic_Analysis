@@ -11,6 +11,43 @@ declare global {
 }
 
 type BoundsForm = { west: number; south: number; east: number; north: number };
+type AspectRatio = "1:1" | "4:3" | "16:9";
+
+const ratioValues: Record<AspectRatio, number> = { "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
+const ratioSizes: Record<AspectRatio, string> = {
+  "1:1": "1024×1024",
+  "4:3": "1024×768",
+  "16:9": "1024×576"
+};
+
+const mercatorY = (latitude: number) => {
+  const limited = Math.max(-85.05112878, Math.min(85.05112878, latitude));
+  const radians = limited * Math.PI / 180;
+  return (1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2;
+};
+
+const latitudeFromMercator = (value: number) =>
+  Math.atan(Math.sinh(Math.PI * (1 - 2 * value))) * 180 / Math.PI;
+
+export function constrainBoundsToAspect(bounds: BoundsForm, aspectRatio: AspectRatio): BoundsForm {
+  const westX = (bounds.west + 180) / 360;
+  const eastX = (bounds.east + 180) / 360;
+  const northY = mercatorY(bounds.north);
+  const southY = mercatorY(bounds.south);
+  const centerX = (westX + eastX) / 2;
+  const centerY = (northY + southY) / 2;
+  let spanX = eastX - westX;
+  let spanY = southY - northY;
+  const target = ratioValues[aspectRatio];
+  if (spanX / spanY < target) spanX = spanY * target;
+  else spanY = spanX / target;
+  return {
+    west: (centerX - spanX / 2) * 360 - 180,
+    east: (centerX + spanX / 2) * 360 - 180,
+    south: latitudeFromMercator(centerY + spanY / 2),
+    north: latitudeFromMercator(centerY - spanY / 2)
+  };
+}
 
 function initialBounds(hub: Hub): BoundsForm {
   if (hub.area) {
@@ -43,11 +80,23 @@ export default function MapPanel({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
   const mouseToolRef = useRef<any>(null);
+  const amapApiRef = useRef<any>(null);
+  const rectangleRef = useRef<any>(null);
+  const aspectRatioRef = useRef<AspectRatio>(hub.area?.aspect_ratio ?? "1:1");
+  const adjustingRef = useRef(false);
   const [bounds, setBounds] = useState<BoundsForm>(() => initialBounds(hub));
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>(
+    hub.area?.aspect_ratio ?? "1:1"
+  );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => setBounds(initialBounds(hub)), [hub]);
+  useEffect(() => {
+    setBounds(initialBounds(hub));
+    const nextRatio = hub.area?.aspect_ratio ?? "1:1";
+    setAspectRatio(nextRatio);
+    aspectRatioRef.current = nextRatio;
+  }, [hub]);
 
   useEffect(() => {
     if (!config.ready_for_live_map || !containerRef.current) return;
@@ -62,6 +111,7 @@ export default function MapPanel({
           plugins: ["AMap.MouseTool", "AMap.RectangleEditor", "AMap.Scale"]
         });
         if (cancelled || !containerRef.current) return;
+        amapApiRef.current = AMap;
         map = new AMap.Map(containerRef.current, {
           viewMode: "2D",
           zoom: hub.area?.zoom ?? 15,
@@ -75,13 +125,20 @@ export default function MapPanel({
           const selected = event.obj.getBounds();
           const southWest = selected.getSouthWest();
           const northEast = selected.getNorthEast();
-          setBounds({
+          const corrected = constrainBoundsToAspect({
             west: southWest.getLng(),
             south: southWest.getLat(),
             east: northEast.getLng(),
             north: northEast.getLat()
-          });
+          }, aspectRatioRef.current);
+          event.obj.setBounds(new AMap.Bounds(
+            [corrected.west, corrected.south],
+            [corrected.east, corrected.north]
+          ));
+          rectangleRef.current = event.obj;
+          setBounds(corrected);
           mouseToolRef.current.close(false);
+          setMessage(`已自动校正为 ${aspectRatioRef.current} 比例`);
         });
         if (hub.area) {
           const rectangle = new AMap.Rectangle({
@@ -95,19 +152,28 @@ export default function MapPanel({
             fillOpacity: 0.12
           });
           map.add(rectangle);
+          rectangleRef.current = rectangle;
           map.setFitView([rectangle], false, [64, 64, 64, 64]);
           const editor = new AMap.RectangleEditor(map, rectangle);
           editor.open();
           editor.on("adjust", () => {
+            if (adjustingRef.current) return;
             const selected = rectangle.getBounds();
             const southWest = selected.getSouthWest();
             const northEast = selected.getNorthEast();
-            setBounds({
+            const corrected = constrainBoundsToAspect({
               west: southWest.getLng(),
               south: southWest.getLat(),
               east: northEast.getLng(),
               north: northEast.getLat()
-            });
+            }, aspectRatioRef.current);
+            adjustingRef.current = true;
+            rectangle.setBounds(new AMap.Bounds(
+              [corrected.west, corrected.south],
+              [corrected.east, corrected.north]
+            ));
+            adjustingRef.current = false;
+            setBounds(corrected);
           });
         }
       })
@@ -117,6 +183,8 @@ export default function MapPanel({
       mouseToolRef.current?.close(true);
       map?.destroy();
       mapRef.current = null;
+      rectangleRef.current = null;
+      amapApiRef.current = null;
     };
   }, [config.ready_for_live_map, hub]);
 
@@ -136,7 +204,7 @@ export default function MapPanel({
     setBusy(true);
     setMessage("");
     try {
-      await api.saveArea(hub.id, bounds);
+      await api.saveArea(hub.id, { ...bounds, aspect_ratio: aspectRatio });
       await onHubUpdated();
       setMessage("默认范围已保存，需要重新校准路况图层");
     } catch (error) {
@@ -196,6 +264,32 @@ export default function MapPanel({
       )}
 
       <div className="range-card">
+        <div className="ratio-selector">
+          <strong>图幅比例</strong>
+          {(["1:1", "4:3", "16:9"] as AspectRatio[]).map((ratio) => (
+            <button
+              key={ratio}
+              className={aspectRatio === ratio ? "active" : "secondary"}
+              onClick={() => {
+                const corrected = constrainBoundsToAspect(bounds, ratio);
+                setAspectRatio(ratio);
+                aspectRatioRef.current = ratio;
+                setBounds(corrected);
+                const AMap = amapApiRef.current;
+                if (AMap && rectangleRef.current) {
+                  rectangleRef.current.setBounds(new AMap.Bounds(
+                    [corrected.west, corrected.south],
+                    [corrected.east, corrected.north]
+                  ));
+                }
+                setMessage(`已切换为 ${ratio}，输出 ${ratioSizes[ratio]}`);
+              }}
+            >
+              {ratio}<small>{ratioSizes[ratio]}</small>
+            </button>
+          ))}
+          <span>拖动或框选松开后自动锁定所选比例</span>
+        </div>
         <div className="range-actions">
           <button className="secondary" onClick={drawRectangle} disabled={!config.ready_for_live_map}>
             在地图上重新框选
@@ -236,4 +330,3 @@ export default function MapPanel({
     </section>
   );
 }
-

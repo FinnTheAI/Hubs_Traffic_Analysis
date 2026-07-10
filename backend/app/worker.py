@@ -57,7 +57,9 @@ class CaptureWorker:
         with self._database.session_factory() as session:
             items = session.scalars(
                 select(CaptureItem)
+                .join(CaptureTask, CaptureItem.task_id == CaptureTask.id)
                 .where(
+                    CaptureTask.status.in_(("scheduled", "running")),
                     or_(
                         and_(
                             CaptureItem.status == "pending",
@@ -112,6 +114,9 @@ class CaptureWorker:
                 update(CaptureItem)
                 .where(
                     CaptureItem.id == item_id,
+                    CaptureItem.task.has(
+                        CaptureTask.status.in_(("scheduled", "running"))
+                    ),
                     or_(
                         and_(
                             CaptureItem.status == "pending",
@@ -170,6 +175,8 @@ class CaptureWorker:
                         center_lng=snapshot.center_lng,
                         center_lat=snapshot.center_lat,
                         zoom=snapshot.zoom,
+                        width=snapshot.image_width,
+                        height=snapshot.image_height,
                         traffic=True,
                     )
                 )

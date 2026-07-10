@@ -4,7 +4,7 @@ import { api } from "./api";
 import type { CaptureItem, CaptureTask, ExportArtifact, Hub, TaskDetail } from "./types";
 
 const statusLabels: Record<string, string> = {
-  scheduled: "待采集", running: "采集中", completed: "已完成", cancelled: "已取消",
+  awaiting_confirmation: "待确认范围", scheduled: "待采集", running: "采集中", completed: "已完成", cancelled: "已取消",
   success: "成功", missing: "缺失", pending: "待采集", retrying: "重试中"
 };
 
@@ -87,6 +87,18 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
     finally { setBusy(false); }
   };
 
+  const confirmRange = async (hubId: number) => {
+    if (!selectedTask) return;
+    setBusy(true);
+    try {
+      await api.confirmTaskRange(selectedTask.id, hubId);
+      await openTask(selectedTask.id);
+      await onTasksChanged();
+      setMessage("该枢纽任务范围已确认");
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  };
+
   const hubNames = new Map(selectedTask?.snapshots.map((hub) => [hub.hub_id, hub.hub_name]));
   const filteredItems = items.filter((item) =>
     (hubFilter === "all" || item.hub_id === Number(hubFilter))
@@ -136,7 +148,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
           <div><strong>{task.capture_date}</strong><span>{task.start_time}–{task.end_time} · {task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
           <span className={`status-pill ${task.status}`}>{statusLabels[task.status] ?? task.status}</span>
           <button className="secondary" onClick={() => void openTask(task.id)}>查看详情</button>
-          {task.status === "scheduled" && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}
+          {(["awaiting_confirmation", "scheduled"].includes(task.status)) && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}
         </article>)}
         {tasks.length === 0 && <div className="empty-state">还没有采集任务</div>}
       </div>
@@ -144,6 +156,27 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
         <div className="detail-heading"><div><span className="eyebrow">任务 #{selectedTask.id}</span><h3>{selectedTask.capture_date} 采集结果</h3></div>
           {(["running", "completed"].includes(selectedTask.status)) && <button disabled={busy} onClick={createExport}>{selectedTask.status === "running" ? "导出当前结果" : "生成 ZIP"}</button>}
         </div>
+        <section className="range-confirmation">
+          <div className="range-confirmation-heading">
+            <div><h4>采集前范围确认</h4><p>请逐一检查任务快照；全部确认前 Worker 不会采集。</p></div>
+            <strong>{selectedTask.snapshots.filter((snapshot) => snapshot.confirmed_at).length} / {selectedTask.snapshots.length} 已确认</strong>
+          </div>
+          <div className="range-review-grid">
+            {selectedTask.snapshots.map((snapshot) => (
+              <article key={snapshot.hub_id} className={snapshot.confirmed_at ? "confirmed" : ""}>
+                <img
+                  src={`/api/tasks/${selectedTask.id}/snapshots/${snapshot.hub_id}/calibration-traffic`}
+                  alt={`${snapshot.hub_name}任务范围路况图`}
+                />
+                <div><strong>{snapshot.hub_name}</strong><span>{snapshot.aspect_ratio} · {snapshot.image_width}×{snapshot.image_height}</span></div>
+                <small>西 {snapshot.west.toFixed(6)} · 南 {snapshot.south.toFixed(6)}<br />东 {snapshot.east.toFixed(6)} · 北 {snapshot.north.toFixed(6)}</small>
+                <button disabled={busy || Boolean(snapshot.confirmed_at)} onClick={() => void confirmRange(snapshot.hub_id)}>
+                  {snapshot.confirmed_at ? "已确认" : "确认此范围"}
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
         <div className="count-grid">{Object.entries(selectedTask.item_counts).map(([status, count]) => <span key={status}><strong>{statusLabels[status] ?? status} {count}</strong></span>)}</div>
         {artifact?.status === "pending" && <p className="inline-message">ZIP 正在生成…</p>}
         {artifact?.status === "failed" && <p className="global-error">ZIP 生成失败：{artifact.error_summary}</p>}

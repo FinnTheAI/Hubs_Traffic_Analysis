@@ -64,6 +64,10 @@ def _snapshot_payload(snapshot: TaskHubSnapshot) -> dict:
         "actual_south": snapshot.actual_south,
         "actual_east": snapshot.actual_east,
         "actual_north": snapshot.actual_north,
+        "aspect_ratio": snapshot.aspect_ratio,
+        "image_width": snapshot.image_width,
+        "image_height": snapshot.image_height,
+        "confirmed_at": snapshot.confirmed_at,
     }
 
 
@@ -128,7 +132,9 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
             session.scalars(
                 select(CaptureTask.capture_date).where(
                     CaptureTask.capture_date.in_(capture_dates),
-                    CaptureTask.status.in_(("scheduled", "running")),
+                    CaptureTask.status.in_(
+                        ("awaiting_confirmation", "scheduled", "running")
+                    ),
                 )
             ).all()
         )
@@ -148,7 +154,7 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 interval_minutes=15,
                 start_time=task_input.start_time.strftime("%H:%M"),
                 end_time=task_input.end_time.strftime("%H:%M"),
-                status="scheduled",
+                status="awaiting_confirmation",
                 created_at=now,
                 expected_count=slot_count * len(hub_ids),
             )
@@ -182,9 +188,13 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                         actual_south=area.actual_south,
                         actual_east=area.actual_east,
                         actual_north=area.actual_north,
+                        aspect_ratio=area.aspect_ratio,
+                        image_width=area.image_width,
+                        image_height=area.image_height,
                         calibration_base_key=area.calibration_base_key or "",
                         calibration_traffic_key=area.calibration_traffic_key or "",
                         calibration_changed_pixel_ratio=area.changed_pixel_ratio or 0.0,
+                        confirmed_at=None,
                     )
                 )
                 midnight = datetime.combine(capture_date, time.min, tzinfo=zone)
@@ -237,7 +247,7 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         task = session.get(CaptureTask, task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="采集任务不存在")
-        if task.status not in {"scheduled"}:
+        if task.status not in {"awaiting_confirmation", "scheduled"}:
             raise HTTPException(status_code=409, detail="只有尚未开始的任务可以取消")
         session.execute(
             update(CaptureItem)
@@ -258,6 +268,70 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         )
         session.commit()
         return _task_payload(task)
+
+    @router.get("/{task_id}/snapshots/{hub_id}/calibration-traffic")
+    def snapshot_calibration_traffic(
+        task_id: int, hub_id: int, session: SessionDependency
+    ) -> FileResponse:
+        snapshot = session.scalar(
+            select(TaskHubSnapshot).where(
+                TaskHubSnapshot.task_id == task_id,
+                TaskHubSnapshot.hub_id == hub_id,
+            )
+        )
+        if snapshot is None or not snapshot.calibration_traffic_key:
+            raise HTTPException(status_code=404, detail="任务范围校准图不存在")
+        path = storage_root / snapshot.calibration_traffic_key
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="任务范围校准图文件不存在")
+        return FileResponse(path, media_type="image/png")
+
+    @router.post("/{task_id}/snapshots/{hub_id}/confirm")
+    def confirm_snapshot_range(
+        task_id: int, hub_id: int, session: SessionDependency
+    ) -> dict:
+        task = session.scalar(
+            select(CaptureTask)
+            .where(CaptureTask.id == task_id)
+            .options(selectinload(CaptureTask.snapshots))
+        )
+        if task is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        if task.status not in {"awaiting_confirmation", "scheduled"}:
+            raise HTTPException(status_code=409, detail="当前任务不能确认范围")
+        snapshot = next(
+            (value for value in task.snapshots if value.hub_id == hub_id), None
+        )
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="任务不包含该枢纽")
+        if snapshot.confirmed_at is None:
+            snapshot.confirmed_at = datetime.now(zone)
+            record_audit(
+                session,
+                action="task.range_confirmed",
+                entity_type="task_hub_snapshot",
+                entity_id=snapshot.id,
+                timezone=timezone,
+                detail=f"task_id={task.id}, hub_id={hub_id}",
+            )
+        confirmed_count = sum(value.confirmed_at is not None for value in task.snapshots)
+        if confirmed_count == len(task.snapshots):
+            task.status = "scheduled"
+            record_audit(
+                session,
+                action="task.activated",
+                entity_type="capture_task",
+                entity_id=task.id,
+                timezone=timezone,
+                detail=f"confirmed_ranges={confirmed_count}",
+            )
+        session.commit()
+        return {
+            "task_id": task.id,
+            "task_status": task.status,
+            "confirmed_count": confirmed_count,
+            "expected_count": len(task.snapshots),
+        }
 
     @router.get("/{task_id}/items")
     def list_items(

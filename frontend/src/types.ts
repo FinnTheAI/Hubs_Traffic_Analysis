@@ -11,6 +11,9 @@ export type AreaProfile = {
   actual_south: number;
   actual_east: number;
   actual_north: number;
+  aspect_ratio: "1:1" | "4:3" | "16:9";
+  image_width: number;
+  image_height: number;
   calibration_status: "pending" | "review_required" | "calibrated";
   calibrated_at: string | null;
   changed_pixel_ratio: number | null;
@@ -51,7 +54,18 @@ export type CaptureTask = {
 
 export type TaskDetail = CaptureTask & {
   item_counts: Record<string, number>;
-  snapshots: Array<{ hub_id: number; hub_name: string }>;
+  snapshots: Array<{
+    hub_id: number;
+    hub_name: string;
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+    aspect_ratio: "1:1" | "4:3" | "16:9";
+    image_width: number;
+    image_height: number;
+    confirmed_at: string | null;
+  }>;
 };
 
 export type CaptureItem = {

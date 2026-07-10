@@ -9,22 +9,26 @@ from app.main import create_app
 from app.settings import Settings
 
 
-def map_png(with_traffic: bool) -> bytes:
-    image = Image.new("RGB", (1024, 1024), color=(245, 245, 245))
+def map_png(with_traffic: bool, width: int, height: int) -> bytes:
+    image = Image.new("RGB", (width, height), color=(245, 245, 245))
     if with_traffic:
         draw = ImageDraw.Draw(image)
-        draw.line((80, 512, 944, 512), fill=(20, 180, 80), width=8)
-        draw.line((512, 80, 512, 944), fill=(235, 65, 45), width=8)
+        draw.line((40, height // 2, width - 40, height // 2), fill=(20, 180, 80), width=8)
     output = BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()
 
 
 def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
+    observed_sizes: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
+        size = request.url.params["size"]
+        observed_sizes.append(size)
+        width, height = (int(value) for value in size.split("*"))
         return httpx.Response(
             200,
-            content=map_png(request.url.params["traffic"] == "1"),
+            content=map_png(request.url.params["traffic"] == "1", width, height),
             headers={"content-type": "image/png"},
         )
 
@@ -43,7 +47,13 @@ def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
         hub_id = client.get("/api/hubs").json()[0]["id"]
         client.put(
             f"/api/hubs/{hub_id}/area",
-            json={"west": 113.257, "south": 22.979, "east": 113.281, "north": 22.997},
+            json={
+                "west": 113.257,
+                "south": 22.979,
+                "east": 113.281,
+                "north": 22.997,
+                "aspect_ratio": "4:3",
+            },
         )
         calibration = client.post(f"/api/hubs/{hub_id}/calibration")
         traffic_preview = client.get(f"/api/hubs/{hub_id}/calibration/traffic")
@@ -56,3 +66,4 @@ def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
     assert traffic_preview.headers["content-type"] == "image/png"
     assert confirmation.json()["calibration_status"] == "calibrated"
     assert confirmation.json()["calibrated_at"] is not None
+    assert observed_sizes == ["1024*768", "1024*768"]

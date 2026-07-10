@@ -60,6 +60,7 @@ def test_running_daily_task_exports_current_images_and_full_manifest(tmp_path):
             "/api/tasks",
             json={"dates": [capture_date.isoformat()], "hub_ids": [hub["id"]]},
         ).json()[0]
+        client.post(f"/api/tasks/{task['id']}/snapshots/{hub['id']}/confirm")
         worker = CaptureWorker(
             database=app.state.database,
             amap_client=amap_client,

@@ -24,7 +24,18 @@ test("completed task exposes progress, captured images, and export download", as
           expected_count: 96,
           created_at: "2099-02-01T00:00:00+08:00",
           item_counts: { success: 95, missing: 1 },
-          snapshots: [{ hub_id: 1, hub_name: "广州南站" }]
+          snapshots: [{
+            hub_id: 1,
+            hub_name: "广州南站",
+            west: 113.25,
+            south: 22.98,
+            east: 113.27,
+            north: 23.0,
+            aspect_ratio: "1:1",
+            image_width: 1024,
+            image_height: 1024,
+            confirmed_at: "2099-02-01T01:00:00+08:00"
+          }]
         });
       }
       if (url === "/api/tasks/7/items?limit=2000") {

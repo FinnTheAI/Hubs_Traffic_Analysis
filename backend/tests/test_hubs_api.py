@@ -21,6 +21,7 @@ def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
                 "south": 22.979,
                 "east": 113.281,
                 "north": 22.997,
+                "aspect_ratio": "16:9",
             },
         )
         refreshed_hub = client.get(f"/api/hubs/{first_hub_id}")
@@ -41,6 +42,9 @@ def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
     assert area_response.status_code == 200
     saved_area = area_response.json()
     assert saved_area["calibration_status"] == "pending"
+    assert saved_area["aspect_ratio"] == "16:9"
+    assert saved_area["image_width"] == 1024
+    assert saved_area["image_height"] == 576
     assert saved_area["zoom"] == 15
     assert saved_area["actual_west"] <= 113.257
     assert saved_area["actual_south"] <= 22.979

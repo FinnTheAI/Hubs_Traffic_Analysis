@@ -28,7 +28,11 @@ def main() -> int:
             .where(CaptureTask.capture_date == args.date)
             .options(selectinload(CaptureTask.items), selectinload(CaptureTask.snapshots))
         ).all()
-        active_tasks = [task for task in tasks if task.status in {"scheduled", "running"}]
+        active_tasks = [
+            task
+            for task in tasks
+            if task.status in {"awaiting_confirmation", "scheduled", "running"}
+        ]
         task = active_tasks[0] if len(active_tasks) == 1 else None
 
     heartbeat_path = Path(settings.storage_root) / "worker-heartbeat.json"
@@ -47,7 +51,12 @@ def main() -> int:
     checks = {
         "task_exists": task is not None,
         "exactly_one_active_task": len(active_tasks) == 1,
-        "task_status_valid": bool(task and task.status in {"scheduled", "running"}),
+        "task_status_valid": bool(
+            task and task.status in {"awaiting_confirmation", "scheduled", "running"}
+        ),
+        "all_ranges_confirmed": bool(
+            task and all(snapshot.confirmed_at is not None for snapshot in task.snapshots)
+        ),
         "expected_count_matches_items": bool(task and task.expected_count == len(task.items)),
         "requested_item_count_matches": bool(
             task

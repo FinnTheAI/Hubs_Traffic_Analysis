@@ -51,6 +51,7 @@ class AmapStaticMapClient:
                     "location": f"{request.center_lng:.6f},{request.center_lat:.6f}",
                     "zoom": str(request.zoom),
                     "size": f"{request.width}*{request.height}",
+                    "scale": "1",
                     "traffic": "1" if request.traffic else "0",
                 },
             )
