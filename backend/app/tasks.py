@@ -1,0 +1,220 @@
+from collections import Counter
+from collections.abc import Generator
+from datetime import date, datetime, time, timedelta
+from typing import Annotated
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.database import Database
+from app.models import CaptureItem, CaptureTask, Hub, TaskHubSnapshot
+
+
+class TaskCreate(BaseModel):
+    dates: list[date] = Field(min_length=1)
+    hub_ids: list[int] = Field(min_length=1)
+
+
+def _task_payload(task: CaptureTask) -> dict:
+    return {
+        "id": task.id,
+        "capture_date": task.capture_date.isoformat(),
+        "timezone": task.timezone,
+        "interval_minutes": task.interval_minutes,
+        "status": task.status,
+        "created_at": task.created_at,
+        "started_at": task.started_at,
+        "finished_at": task.finished_at,
+        "expected_count": task.expected_count,
+    }
+
+
+def _snapshot_payload(snapshot: TaskHubSnapshot) -> dict:
+    return {
+        "hub_id": snapshot.hub_id,
+        "hub_name": snapshot.hub_name,
+        "area_version": snapshot.area_version,
+        "west": snapshot.west,
+        "south": snapshot.south,
+        "east": snapshot.east,
+        "north": snapshot.north,
+        "center_lng": snapshot.center_lng,
+        "center_lat": snapshot.center_lat,
+        "zoom": snapshot.zoom,
+        "actual_west": snapshot.actual_west,
+        "actual_south": snapshot.actual_south,
+        "actual_east": snapshot.actual_east,
+        "actual_north": snapshot.actual_north,
+    }
+
+
+def _item_payload(item: CaptureItem) -> dict:
+    return {
+        "id": item.id,
+        "task_id": item.task_id,
+        "hub_id": item.hub_id,
+        "scheduled_at": item.scheduled_at,
+        "captured_at": item.captured_at,
+        "status": item.status,
+        "attempt_count": item.attempt_count,
+        "next_attempt_at": item.next_attempt_at,
+        "storage_key": item.storage_key,
+        "content_type": item.content_type,
+        "validation_status": item.validation_status,
+        "file_size": item.file_size,
+        "sha256": item.sha256,
+        "error_summary": item.error_summary,
+    }
+
+
+def create_tasks_router(database: Database, timezone: str, storage_root) -> APIRouter:
+    router = APIRouter(prefix="/api/tasks", tags=["tasks"])
+    zone = ZoneInfo(timezone)
+
+    def get_session() -> Generator[Session, None, None]:
+        with database.session_factory() as session:
+            yield session
+
+    SessionDependency = Annotated[Session, Depends(get_session)]
+
+    @router.post("", status_code=status.HTTP_201_CREATED)
+    def create_tasks(task_input: TaskCreate, session: SessionDependency) -> list[dict]:
+        capture_dates = sorted(set(task_input.dates))
+        today = datetime.now(zone).date()
+        if any(capture_date < today for capture_date in capture_dates):
+            raise HTTPException(status_code=422, detail="不能创建过去日期的采集任务")
+
+        hub_ids = list(dict.fromkeys(task_input.hub_ids))
+        hubs = session.scalars(
+            select(Hub)
+            .where(Hub.id.in_(hub_ids), Hub.active.is_(True))
+            .options(selectinload(Hub.area))
+        ).all()
+        hubs_by_id = {hub.id: hub for hub in hubs}
+        if set(hub_ids) != set(hubs_by_id):
+            raise HTTPException(status_code=422, detail="包含不存在或已停用的枢纽")
+        uncalibrated = [
+            hubs_by_id[hub_id].name
+            for hub_id in hub_ids
+            if hubs_by_id[hub_id].area is None
+            or hubs_by_id[hub_id].area.calibration_status != "calibrated"
+        ]
+        if uncalibrated:
+            raise HTTPException(
+                status_code=409,
+                detail=f"以下枢纽尚未完成范围校准：{'、'.join(uncalibrated)}",
+            )
+
+        created_tasks: list[CaptureTask] = []
+        now = datetime.now(zone)
+        for capture_date in capture_dates:
+            task = CaptureTask(
+                capture_date=capture_date,
+                timezone=timezone,
+                interval_minutes=15,
+                status="scheduled",
+                created_at=now,
+                expected_count=96 * len(hub_ids),
+            )
+            session.add(task)
+            session.flush()
+
+            for hub_id in hub_ids:
+                hub = hubs_by_id[hub_id]
+                area = hub.area
+                assert area is not None
+                session.add(
+                    TaskHubSnapshot(
+                        task_id=task.id,
+                        hub_id=hub.id,
+                        hub_name=hub.name,
+                        area_version=area.version,
+                        west=area.west,
+                        south=area.south,
+                        east=area.east,
+                        north=area.north,
+                        center_lng=area.center_lng,
+                        center_lat=area.center_lat,
+                        zoom=area.zoom,
+                        actual_west=area.actual_west,
+                        actual_south=area.actual_south,
+                        actual_east=area.actual_east,
+                        actual_north=area.actual_north,
+                        calibration_base_key=area.calibration_base_key or "",
+                        calibration_traffic_key=area.calibration_traffic_key or "",
+                        calibration_changed_pixel_ratio=area.changed_pixel_ratio or 0.0,
+                    )
+                )
+                midnight = datetime.combine(capture_date, time.min, tzinfo=zone)
+                session.add_all(
+                    CaptureItem(
+                        task_id=task.id,
+                        hub_id=hub.id,
+                        scheduled_at=midnight + timedelta(minutes=slot * 15),
+                        status="pending",
+                    )
+                    for slot in range(96)
+                )
+            created_tasks.append(task)
+        session.commit()
+        return [_task_payload(task) for task in created_tasks]
+
+    @router.get("")
+    def list_tasks(session: SessionDependency) -> list[dict]:
+        tasks = session.scalars(select(CaptureTask).order_by(CaptureTask.capture_date.desc())).all()
+        return [_task_payload(task) for task in tasks]
+
+    @router.get("/{task_id}")
+    def get_task(task_id: int, session: SessionDependency) -> dict:
+        task = session.scalar(
+            select(CaptureTask)
+            .where(CaptureTask.id == task_id)
+            .options(selectinload(CaptureTask.snapshots), selectinload(CaptureTask.items))
+        )
+        if task is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        payload = _task_payload(task)
+        payload["snapshots"] = [
+            _snapshot_payload(snapshot)
+            for snapshot in sorted(task.snapshots, key=lambda item: item.id)
+        ]
+        payload["item_counts"] = dict(Counter(item.status for item in task.items))
+        return payload
+
+    @router.get("/{task_id}/items")
+    def list_items(
+        task_id: int,
+        session: SessionDependency,
+        status_filter: Annotated[str | None, Query(alias="status")] = None,
+        limit: Annotated[int, Query(ge=1, le=2000)] = 500,
+    ) -> list[dict]:
+        statement = (
+            select(CaptureItem)
+            .where(CaptureItem.task_id == task_id)
+            .order_by(CaptureItem.scheduled_at, CaptureItem.hub_id)
+            .limit(limit)
+        )
+        if status_filter:
+            statement = statement.where(CaptureItem.status == status_filter)
+        items = session.scalars(statement).all()
+        return [_item_payload(item) for item in items]
+
+    @router.get("/{task_id}/items/{item_id}/image")
+    def get_item_image(task_id: int, item_id: int, session: SessionDependency) -> FileResponse:
+        item = session.scalar(
+            select(CaptureItem).where(
+                CaptureItem.id == item_id, CaptureItem.task_id == task_id
+            )
+        )
+        if item is None or not item.storage_key:
+            raise HTTPException(status_code=404, detail="采集图片不存在")
+        path = storage_root / item.storage_key
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="采集图片文件不存在")
+        return FileResponse(path, media_type=item.content_type or "image/png")
+
+    return router

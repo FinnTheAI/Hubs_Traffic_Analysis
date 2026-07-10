@@ -1,0 +1,151 @@
+from collections.abc import Generator
+from dataclasses import asdict
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from app.database import Database
+from app.geo import Bounds, map_view_for_bounds
+from app.models import AreaProfile, Hub
+
+SEED_HUBS = [
+    ("广州南站", "广州", "铁路站", 113.2690, 22.9880),
+    ("上海虹桥站", "上海", "铁路站", 121.3270, 31.2000),
+    ("南京南站", "南京", "铁路站", 118.7969, 31.9680),
+    ("郑州东站", "郑州", "铁路站", 113.7720, 34.7590),
+    ("北京南站", "北京", "铁路站", 116.3785, 39.8652),
+    ("武汉站", "武汉", "铁路站", 114.4244, 30.6062),
+    ("北京首都T3航站楼", "北京", "机场航站楼", 116.6159, 40.0520),
+    ("武汉天河T3航站楼", "武汉", "机场航站楼", 114.2170, 30.7760),
+    ("北京西站", "北京", "铁路站", 116.3212, 39.8948),
+    ("广州东站", "广州", "铁路站", 113.3240, 23.1500),
+]
+
+
+class AreaInput(BaseModel):
+    west: float
+    south: float
+    east: float
+    north: float
+
+
+def seed_hubs(database: Database) -> None:
+    with database.session_factory() as session:
+        if session.scalar(select(Hub.id).limit(1)) is not None:
+            return
+        session.add_all(
+            Hub(
+                name=name,
+                city=city,
+                kind=kind,
+                center_lng=longitude,
+                center_lat=latitude,
+                sort_order=index,
+            )
+            for index, (name, city, kind, longitude, latitude) in enumerate(SEED_HUBS, 1)
+        )
+        session.commit()
+
+
+def area_payload(area: AreaProfile | None) -> dict | None:
+    if area is None:
+        return None
+    return {
+        "id": area.id,
+        "west": area.west,
+        "south": area.south,
+        "east": area.east,
+        "north": area.north,
+        "center_lng": area.center_lng,
+        "center_lat": area.center_lat,
+        "zoom": area.zoom,
+        "actual_west": area.actual_west,
+        "actual_south": area.actual_south,
+        "actual_east": area.actual_east,
+        "actual_north": area.actual_north,
+        "calibration_status": area.calibration_status,
+        "calibrated_at": area.calibrated_at,
+        "changed_pixel_ratio": area.changed_pixel_ratio,
+        "version": area.version,
+    }
+
+
+def hub_payload(hub: Hub) -> dict:
+    return {
+        "id": hub.id,
+        "name": hub.name,
+        "city": hub.city,
+        "kind": hub.kind,
+        "center_lng": hub.center_lng,
+        "center_lat": hub.center_lat,
+        "active": hub.active,
+        "area": area_payload(hub.area),
+    }
+
+
+def create_hubs_router(database: Database) -> APIRouter:
+    router = APIRouter(prefix="/api/hubs", tags=["hubs"])
+
+    def get_session() -> Generator[Session, None, None]:
+        with database.session_factory() as session:
+            yield session
+
+    SessionDependency = Annotated[Session, Depends(get_session)]
+
+    @router.get("")
+    def list_hubs(session: SessionDependency) -> list[dict]:
+        hubs = session.scalars(
+            select(Hub).options(selectinload(Hub.area)).order_by(Hub.sort_order)
+        ).all()
+        return [hub_payload(hub) for hub in hubs]
+
+    @router.get("/{hub_id}")
+    def get_hub(hub_id: int, session: SessionDependency) -> dict:
+        hub = session.scalar(
+            select(Hub).where(Hub.id == hub_id).options(selectinload(Hub.area))
+        )
+        if hub is None:
+            raise HTTPException(status_code=404, detail="枢纽不存在")
+        return hub_payload(hub)
+
+    @router.put("/{hub_id}/area")
+    def save_area(hub_id: int, area_input: AreaInput, session: SessionDependency) -> dict:
+        hub = session.scalar(
+            select(Hub).where(Hub.id == hub_id).options(selectinload(Hub.area))
+        )
+        if hub is None:
+            raise HTTPException(status_code=404, detail="枢纽不存在")
+        try:
+            selected_bounds = Bounds(**area_input.model_dump())
+            view = map_view_for_bounds(selected_bounds)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        values = {
+            **asdict(selected_bounds),
+            "center_lng": view.center_lng,
+            "center_lat": view.center_lat,
+            "zoom": view.zoom,
+            "actual_west": view.actual_bounds.west,
+            "actual_south": view.actual_bounds.south,
+            "actual_east": view.actual_bounds.east,
+            "actual_north": view.actual_bounds.north,
+            "calibration_status": "pending",
+            "calibrated_at": None,
+            "calibration_base_key": None,
+            "calibration_traffic_key": None,
+            "changed_pixel_ratio": None,
+        }
+        if hub.area is None:
+            hub.area = AreaProfile(**values, version=1)
+        else:
+            for key, value in values.items():
+                setattr(hub.area, key, value)
+            hub.area.version += 1
+        session.commit()
+        return area_payload(hub.area) or {}
+
+    return router

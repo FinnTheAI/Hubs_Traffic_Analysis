@@ -1,0 +1,2 @@
+"""Hub traffic capture backend."""
+

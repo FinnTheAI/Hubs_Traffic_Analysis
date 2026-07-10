@@ -1,0 +1,204 @@
+import re
+import time as time_module
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import selectinload
+
+from app.amap import AmapStaticMapClient, AmapStaticMapError, StaticMapRequest
+from app.calibration import changed_pixel_ratio
+from app.database import Database
+from app.models import CaptureItem, CaptureTask, TaskHubSnapshot
+
+
+def _safe_filename(value: str) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value).strip(" .")
+    return cleaned or "hub"
+
+
+class CaptureWorker:
+    def __init__(
+        self,
+        *,
+        database: Database,
+        amap_client: AmapStaticMapClient,
+        storage_root: Path,
+        timezone: str,
+        max_qps: int,
+        sleep: Callable[[float], None] = time_module.sleep,
+        monotonic: Callable[[], float] = time_module.monotonic,
+    ) -> None:
+        self._database = database
+        self._amap_client = amap_client
+        self._storage_root = storage_root
+        self._zone = ZoneInfo(timezone)
+        self._minimum_interval = 1.0 / max_qps
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._last_request_at: float | None = None
+
+    def _rate_limit(self) -> None:
+        now = self._monotonic()
+        if self._last_request_at is not None:
+            remaining = self._minimum_interval - (now - self._last_request_at)
+            if remaining > 0:
+                self._sleep(remaining)
+        self._last_request_at = self._monotonic()
+
+    def run_once(self, *, now: datetime | None = None, limit: int = 10) -> int:
+        current = now or datetime.now(self._zone)
+        database_now = current.replace(tzinfo=None)
+        with self._database.session_factory() as session:
+            items = session.scalars(
+                select(CaptureItem)
+                .where(
+                    or_(
+                        and_(
+                            CaptureItem.status == "pending",
+                            CaptureItem.scheduled_at <= database_now,
+                        ),
+                        and_(
+                            CaptureItem.status == "retrying",
+                            CaptureItem.next_attempt_at <= database_now,
+                        ),
+                    )
+                )
+                .order_by(CaptureItem.scheduled_at, CaptureItem.id)
+                .limit(limit)
+            ).all()
+            item_ids = [item.id for item in items]
+
+        processed = 0
+        for item_id in item_ids:
+            self._process_item(item_id, current)
+            processed += 1
+        return processed
+
+    def _process_item(self, item_id: int, current: datetime) -> None:
+        database_now = current.replace(tzinfo=None)
+        with self._database.session_factory() as session:
+            item = session.scalar(
+                select(CaptureItem)
+                .where(CaptureItem.id == item_id)
+                .options(selectinload(CaptureItem.task))
+            )
+            if item is None or item.status not in {"pending", "retrying"}:
+                return
+            scheduled_at = item.scheduled_at
+            if scheduled_at.tzinfo is None:
+                scheduled_at = scheduled_at.replace(tzinfo=self._zone)
+            deadline = scheduled_at + timedelta(minutes=3)
+            if current > deadline:
+                item.status = "missing"
+                item.error_summary = "已超过计划时刻后的3分钟采集窗口"
+                self._update_task_status(session, item.task, database_now)
+                session.commit()
+                return
+
+            snapshot = session.scalar(
+                select(TaskHubSnapshot).where(
+                    TaskHubSnapshot.task_id == item.task_id,
+                    TaskHubSnapshot.hub_id == item.hub_id,
+                )
+            )
+            if snapshot is None:
+                item.status = "missing"
+                item.error_summary = "任务范围快照不存在"
+                session.commit()
+                return
+
+            item.status = "running"
+            item.attempt_count += 1
+            item.lease_until = database_now + timedelta(minutes=2)
+            session.commit()
+
+            try:
+                self._rate_limit()
+                image = self._amap_client.download(
+                    StaticMapRequest(
+                        center_lng=snapshot.center_lng,
+                        center_lat=snapshot.center_lat,
+                        zoom=snapshot.zoom,
+                        traffic=True,
+                    )
+                )
+                captured_at = current
+                filename = (
+                    f"{_safe_filename(snapshot.hub_name)}_"
+                    f"{scheduled_at:%Y-%m-%d_%H-%M}_实际{captured_at:%H-%M-%S}.png"
+                )
+                storage_key = (
+                    Path("captures")
+                    / f"task-{item.task_id}"
+                    / _safe_filename(snapshot.hub_name)
+                    / filename
+                )
+                output_path = self._storage_root / storage_key
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                temporary_path = output_path.with_suffix(".tmp")
+                temporary_path.write_bytes(image.content)
+                temporary_path.replace(output_path)
+
+                validation_status = "review_required"
+                baseline_path = self._storage_root / snapshot.calibration_base_key
+                if baseline_path.is_file():
+                    ratio = changed_pixel_ratio(baseline_path.read_bytes(), image.content)
+                    if ratio > 0.00001:
+                        validation_status = "verified"
+
+                item.status = "success"
+                item.captured_at = captured_at.replace(tzinfo=None)
+                item.storage_key = storage_key.as_posix()
+                item.content_type = image.content_type
+                item.validation_status = validation_status
+                item.file_size = len(image.content)
+                item.sha256 = image.sha256
+                item.error_summary = None
+                item.next_attempt_at = None
+                item.lease_until = None
+            except AmapStaticMapError as exc:
+                self._record_failure(item, current, deadline, str(exc))
+
+            self._update_task_status(session, item.task, database_now)
+            session.commit()
+
+    @staticmethod
+    def _record_failure(
+        item: CaptureItem, current: datetime, deadline: datetime, message: str
+    ) -> None:
+        item.error_summary = message[:500]
+        item.lease_until = None
+        if item.attempt_count >= 3:
+            item.status = "missing"
+            item.next_attempt_at = None
+            return
+        retry_delays = {1: 30, 2: 90}
+        next_attempt = current + timedelta(seconds=retry_delays[item.attempt_count])
+        if next_attempt > deadline:
+            item.status = "missing"
+            item.next_attempt_at = None
+        else:
+            item.status = "retrying"
+            item.next_attempt_at = next_attempt.replace(tzinfo=None)
+
+    @staticmethod
+    def _update_task_status(session, task: CaptureTask, now: datetime) -> None:
+        active = session.scalar(
+            select(CaptureItem.id)
+            .where(
+                CaptureItem.task_id == task.id,
+                CaptureItem.status.in_(["pending", "retrying", "running"]),
+            )
+            .limit(1)
+        )
+        if task.started_at is None:
+            task.started_at = now
+        if active is None:
+            task.status = "completed"
+            task.finished_at = now
+        else:
+            task.status = "running"
+

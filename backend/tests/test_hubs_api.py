@@ -1,0 +1,49 @@
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.settings import Settings
+
+
+def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
+    settings = Settings(
+        auth_required=False,
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+
+    with TestClient(create_app(settings)) as client:
+        hubs_response = client.get("/api/hubs")
+        first_hub_id = hubs_response.json()[0]["id"]
+        area_response = client.put(
+            f"/api/hubs/{first_hub_id}/area",
+            json={
+                "west": 113.257,
+                "south": 22.979,
+                "east": 113.281,
+                "north": 22.997,
+            },
+        )
+        refreshed_hub = client.get(f"/api/hubs/{first_hub_id}")
+
+    assert hubs_response.status_code == 200
+    assert [hub["name"] for hub in hubs_response.json()] == [
+        "广州南站",
+        "上海虹桥站",
+        "南京南站",
+        "郑州东站",
+        "北京南站",
+        "武汉站",
+        "北京首都T3航站楼",
+        "武汉天河T3航站楼",
+        "北京西站",
+        "广州东站",
+    ]
+    assert area_response.status_code == 200
+    saved_area = area_response.json()
+    assert saved_area["calibration_status"] == "pending"
+    assert saved_area["zoom"] == 15
+    assert saved_area["actual_west"] <= 113.257
+    assert saved_area["actual_south"] <= 22.979
+    assert saved_area["actual_east"] >= 113.281
+    assert saved_area["actual_north"] >= 22.997
+    assert refreshed_hub.json()["area"]["version"] == 1
