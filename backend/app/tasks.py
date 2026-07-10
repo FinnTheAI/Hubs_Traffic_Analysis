@@ -269,6 +269,25 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         session.commit()
         return _task_payload(task)
 
+    @router.delete("/{task_id}")
+    def delete_task(task_id: int, session: SessionDependency) -> dict:
+        task = session.get(CaptureTask, task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        if task.status != "cancelled":
+            raise HTTPException(status_code=409, detail="只有已取消的任务可以删除")
+        record_audit(
+            session,
+            action="task.deleted",
+            entity_type="capture_task",
+            entity_id=task.id,
+            timezone=timezone,
+            detail=f"date={task.capture_date.isoformat()}",
+        )
+        session.delete(task)
+        session.commit()
+        return {"deleted_task_id": task_id}
+
     @router.get("/{task_id}/snapshots/{hub_id}/calibration-traffic")
     def snapshot_calibration_traffic(
         task_id: int, hub_id: int, session: SessionDependency

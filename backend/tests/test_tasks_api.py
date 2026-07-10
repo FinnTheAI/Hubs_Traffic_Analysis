@@ -110,6 +110,38 @@ def test_scheduled_task_can_be_cancelled(tmp_path):
     assert "task.cancelled" in audit_actions
 
 
+def test_only_cancelled_task_can_be_deleted(tmp_path):
+    settings = Settings(
+        auth_required=False,
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+    with TestClient(create_app(settings)) as client:
+        hub = client.get("/api/hubs").json()[0]
+        client.put(
+            f"/api/hubs/{hub['id']}/area",
+            json={"west": 113.25, "south": 22.98, "east": 113.27, "north": 23.0},
+        )
+        with client.app.state.database.session_factory() as session:
+            session.query(AreaProfile).one().calibration_status = "calibrated"
+            session.commit()
+        task = client.post(
+            "/api/tasks", json={"dates": ["2099-02-01"], "hub_ids": [hub["id"]]}
+        ).json()[0]
+
+        active_delete = client.delete(f"/api/tasks/{task['id']}")
+        client.post(f"/api/tasks/{task['id']}/cancel")
+        cancelled_delete = client.delete(f"/api/tasks/{task['id']}")
+        missing_detail = client.get(f"/api/tasks/{task['id']}")
+        audit_actions = [entry["action"] for entry in client.get("/api/audit").json()]
+
+    assert active_delete.status_code == 409
+    assert cancelled_delete.status_code == 200
+    assert cancelled_delete.json() == {"deleted_task_id": task["id"]}
+    assert missing_detail.status_code == 404
+    assert "task.deleted" in audit_actions
+
+
 def test_duplicate_active_task_for_same_date_is_rejected(tmp_path):
     settings = Settings(
         auth_required=False,

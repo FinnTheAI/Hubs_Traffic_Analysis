@@ -55,6 +55,8 @@ export const api = {
   taskItems: (taskId: number) => apiFetch<CaptureItem[]>(`/api/tasks/${taskId}/items?limit=2000`),
   cancelTask: (taskId: number) =>
     apiFetch<CaptureTask>(`/api/tasks/${taskId}/cancel`, { method: "POST" }),
+  deleteTask: (taskId: number) =>
+    apiFetch<{ deleted_task_id: number }>(`/api/tasks/${taskId}`, { method: "DELETE" }),
   confirmTaskRange: (taskId: number, hubId: number) =>
     apiFetch<{ task_status: string; confirmed_count: number; expected_count: number }>(
       `/api/tasks/${taskId}/snapshots/${hubId}/confirm`,

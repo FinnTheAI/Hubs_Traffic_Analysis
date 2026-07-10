@@ -99,6 +99,20 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
     finally { setBusy(false); }
   };
 
+  const deleteTask = async (task: CaptureTask) => {
+    if (!window.confirm(`确定永久删除 ${task.capture_date} 的已取消任务吗？`)) return;
+    setBusy(true); setMessage("");
+    try {
+      await api.deleteTask(task.id);
+      if (selectedTask?.id === task.id) {
+        setSelectedTask(null); setItems([]); setArtifact(null);
+      }
+      await onTasksChanged();
+      setMessage("已取消任务已删除");
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  };
+
   const hubNames = new Map(selectedTask?.snapshots.map((hub) => [hub.hub_id, hub.hub_name]));
   const filteredItems = items.filter((item) =>
     (hubFilter === "all" || item.hub_id === Number(hubFilter))
@@ -149,6 +163,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
           <span className={`status-pill ${task.status}`}>{statusLabels[task.status] ?? task.status}</span>
           <button className="secondary" onClick={() => void openTask(task.id)}>查看详情</button>
           {(["awaiting_confirmation", "scheduled"].includes(task.status)) && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}
+          {task.status === "cancelled" && <button className="danger" disabled={busy} onClick={() => void deleteTask(task)}>删除任务</button>}
         </article>)}
         {tasks.length === 0 && <div className="empty-state">还没有采集任务</div>}
       </div>

@@ -98,3 +98,39 @@ test("completed task exposes progress, captured images, and export download", as
     "/api/exports/4/download"
   );
 });
+
+test("cancelled task can be permanently deleted after confirmation", async () => {
+  const user = userEvent.setup();
+  const onTasksChanged = vi.fn(async () => undefined);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toBe("/api/tasks/9");
+    expect(init?.method).toBe("DELETE");
+    return Response.json({ deleted_task_id: 9 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(
+    <TaskPanel
+      hubs={[]}
+      tasks={[{
+        id: 9,
+        capture_date: "2099-03-02",
+        timezone: "Asia/Hong_Kong",
+        interval_minutes: 15,
+        start_time: "10:30",
+        end_time: "22:30",
+        status: "cancelled",
+        expected_count: 490,
+        created_at: "2099-02-01T00:00:00+08:00"
+      }]}
+      onTasksChanged={onTasksChanged}
+    />
+  );
+
+  await user.click(screen.getByRole("button", { name: "删除任务" }));
+  expect(window.confirm).toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(onTasksChanged).toHaveBeenCalledOnce();
+  expect(await screen.findByText("已取消任务已删除")).toBeVisible();
+});
