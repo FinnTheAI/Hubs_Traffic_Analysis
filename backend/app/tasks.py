@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -290,22 +290,28 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
     def confirm_snapshot_range(
         task_id: int, hub_id: int, session: SessionDependency
     ) -> dict:
-        task = session.scalar(
-            select(CaptureTask)
-            .where(CaptureTask.id == task_id)
-            .options(selectinload(CaptureTask.snapshots))
-        )
+        task = session.get(CaptureTask, task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="采集任务不存在")
         if task.status not in {"awaiting_confirmation", "scheduled"}:
             raise HTTPException(status_code=409, detail="当前任务不能确认范围")
-        snapshot = next(
-            (value for value in task.snapshots if value.hub_id == hub_id), None
+        snapshot = session.scalar(
+            select(TaskHubSnapshot).where(
+                TaskHubSnapshot.task_id == task_id,
+                TaskHubSnapshot.hub_id == hub_id,
+            )
         )
         if snapshot is None:
             raise HTTPException(status_code=404, detail="任务不包含该枢纽")
-        if snapshot.confirmed_at is None:
-            snapshot.confirmed_at = datetime.now(zone)
+        confirmation = session.execute(
+            update(TaskHubSnapshot)
+            .where(
+                TaskHubSnapshot.id == snapshot.id,
+                TaskHubSnapshot.confirmed_at.is_(None),
+            )
+            .values(confirmed_at=datetime.now(zone))
+        )
+        if confirmation.rowcount == 1:
             record_audit(
                 session,
                 action="task.range_confirmed",
@@ -314,8 +320,20 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 timezone=timezone,
                 detail=f"task_id={task.id}, hub_id={hub_id}",
             )
-        confirmed_count = sum(value.confirmed_at is not None for value in task.snapshots)
-        if confirmed_count == len(task.snapshots):
+        confirmed_count = session.scalar(
+            select(func.count())
+            .select_from(TaskHubSnapshot)
+            .where(
+                TaskHubSnapshot.task_id == task_id,
+                TaskHubSnapshot.confirmed_at.is_not(None),
+            )
+        ) or 0
+        expected_count = session.scalar(
+            select(func.count())
+            .select_from(TaskHubSnapshot)
+            .where(TaskHubSnapshot.task_id == task_id)
+        ) or 0
+        if confirmed_count == expected_count and task.status == "awaiting_confirmation":
             task.status = "scheduled"
             record_audit(
                 session,
@@ -330,7 +348,7 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
             "task_id": task.id,
             "task_status": task.status,
             "confirmed_count": confirmed_count,
-            "expected_count": len(task.snapshots),
+            "expected_count": expected_count,
         }
 
     @router.get("/{task_id}/items")

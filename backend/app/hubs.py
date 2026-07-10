@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.audit import record_audit
 from app.database import Database
-from app.geo import Bounds, map_view_for_bounds
+from app.geo import Bounds, constrain_bounds_to_aspect, map_view_for_bounds
 from app.models import AreaProfile, Hub
 
 SEED_HUBS = [
@@ -136,6 +136,9 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
                 south=area_input.south,
                 east=area_input.east,
                 north=area_input.north,
+            )
+            selected_bounds = constrain_bounds_to_aspect(
+                selected_bounds, width=image_width, height=image_height
             )
             view = map_view_for_bounds(
                 selected_bounds, width=image_width, height=image_height

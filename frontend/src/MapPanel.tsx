@@ -167,12 +167,19 @@ export default function MapPanel({
               east: northEast.getLng(),
               north: northEast.getLat()
             }, aspectRatioRef.current);
-            adjustingRef.current = true;
-            rectangle.setBounds(new AMap.Bounds(
-              [corrected.west, corrected.south],
-              [corrected.east, corrected.north]
-            ));
-            adjustingRef.current = false;
+            const changed =
+              Math.abs(corrected.west - southWest.getLng()) > 1e-10
+              || Math.abs(corrected.south - southWest.getLat()) > 1e-10
+              || Math.abs(corrected.east - northEast.getLng()) > 1e-10
+              || Math.abs(corrected.north - northEast.getLat()) > 1e-10;
+            if (changed) {
+              adjustingRef.current = true;
+              rectangle.setBounds(new AMap.Bounds(
+                [corrected.west, corrected.south],
+                [corrected.east, corrected.north]
+              ));
+              window.setTimeout(() => { adjustingRef.current = false; }, 0);
+            }
             setBounds(corrected);
           });
         }

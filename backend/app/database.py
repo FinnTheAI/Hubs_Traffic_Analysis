@@ -1,6 +1,6 @@
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
-from shutil import copy2
 
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -34,6 +34,18 @@ class Database:
         if self.sqlite_path is not None:
             self._migrate_sqlite()
 
+    def _backup_sqlite(self, version: int) -> None:
+        if self.sqlite_path is None or not self.sqlite_path.is_file():
+            return
+        backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v{version}")
+        if backup_path.exists():
+            return
+        with (
+            sqlite3.connect(self.sqlite_path) as source,
+            sqlite3.connect(backup_path) as destination,
+        ):
+            source.backup(destination)
+
     def _migrate_sqlite(self) -> None:
         required_columns = {
             "calibration_base_key": "VARCHAR(300)",
@@ -49,10 +61,8 @@ class Database:
             for name, sql_type in required_columns.items()
             if name not in existing_columns
         }
-        if missing_columns and self.sqlite_path and self.sqlite_path.is_file():
-            backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v1")
-            if not backup_path.exists():
-                copy2(self.sqlite_path, backup_path)
+        if missing_columns:
+            self._backup_sqlite(1)
 
         if missing_columns:
             with self.engine.begin() as connection:
@@ -75,10 +85,8 @@ class Database:
             "end_time": "VARCHAR(5) NOT NULL DEFAULT '23:45'",
         }
         missing = {name: kind for name, kind in required.items() if name not in existing}
-        if missing and self.sqlite_path and self.sqlite_path.is_file():
-            backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v2")
-            if not backup_path.exists():
-                copy2(self.sqlite_path, backup_path)
+        if missing:
+            self._backup_sqlite(2)
         if missing:
             with self.engine.begin() as connection:
                 for name, sql_type in missing.items():
@@ -115,10 +123,8 @@ class Database:
                     for name, sql_type in required.items()
                     if name not in existing
                 }
-        if any(missing_by_table.values()) and self.sqlite_path and self.sqlite_path.is_file():
-            backup_path = self.sqlite_path.with_suffix(f"{self.sqlite_path.suffix}.bak-v3")
-            if not backup_path.exists():
-                copy2(self.sqlite_path, backup_path)
+        if any(missing_by_table.values()):
+            self._backup_sqlite(3)
         with self.engine.begin() as connection:
             for table, missing in missing_by_table.items():
                 for name, sql_type in missing.items():
@@ -130,7 +136,7 @@ class Database:
             connection.execute(
                 text(
                     "UPDATE capture_tasks SET status = 'awaiting_confirmation' "
-                    "WHERE status = 'scheduled' AND EXISTS ("
+                    "WHERE status IN ('scheduled', 'running') AND EXISTS ("
                     "SELECT 1 FROM task_hub_snapshots "
                     "WHERE task_hub_snapshots.task_id = capture_tasks.id "
                     "AND task_hub_snapshots.confirmed_at IS NULL)"

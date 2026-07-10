@@ -60,6 +60,9 @@ class CaptureWorker:
                 .join(CaptureTask, CaptureItem.task_id == CaptureTask.id)
                 .where(
                     CaptureTask.status.in_(("scheduled", "running")),
+                    ~CaptureTask.snapshots.any(
+                        TaskHubSnapshot.confirmed_at.is_(None)
+                    ),
                     or_(
                         and_(
                             CaptureItem.status == "pending",
@@ -115,7 +118,12 @@ class CaptureWorker:
                 .where(
                     CaptureItem.id == item_id,
                     CaptureItem.task.has(
-                        CaptureTask.status.in_(("scheduled", "running"))
+                        and_(
+                            CaptureTask.status.in_(("scheduled", "running")),
+                            ~CaptureTask.snapshots.any(
+                                TaskHubSnapshot.confirmed_at.is_(None)
+                            ),
+                        )
                     ),
                     or_(
                         and_(

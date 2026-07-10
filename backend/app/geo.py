@@ -18,6 +18,36 @@ class MapView:
     actual_bounds: Bounds
 
 
+def constrain_bounds_to_aspect(
+    bounds: Bounds, *, width: int, height: int
+) -> Bounds:
+    if width <= 0 or height <= 0:
+        raise ValueError("图片尺寸必须为正数")
+    if not (-180 <= bounds.west < bounds.east <= 180):
+        raise ValueError("经度范围无效")
+    if not (-85.05112878 <= bounds.south < bounds.north <= 85.05112878):
+        raise ValueError("纬度范围无效")
+    west_x = _mercator_x(bounds.west)
+    east_x = _mercator_x(bounds.east)
+    north_y = _mercator_y(bounds.north)
+    south_y = _mercator_y(bounds.south)
+    center_x = (west_x + east_x) / 2
+    center_y = (north_y + south_y) / 2
+    span_x = east_x - west_x
+    span_y = south_y - north_y
+    target_ratio = width / height
+    if span_x / span_y < target_ratio:
+        span_x = span_y * target_ratio
+    else:
+        span_y = span_x / target_ratio
+    return Bounds(
+        west=_longitude(center_x - span_x / 2),
+        south=_latitude(center_y + span_y / 2),
+        east=_longitude(center_x + span_x / 2),
+        north=_latitude(center_y - span_y / 2),
+    )
+
+
 def _mercator_x(longitude: float) -> float:
     return (longitude + 180.0) / 360.0
 
@@ -77,4 +107,3 @@ def map_view_for_bounds(
             north=_latitude(center_y - half_height),
         ),
     )
-
