@@ -3,6 +3,7 @@ from io import BytesIO
 import httpx
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
+from sqlalchemy import text
 
 from app.amap import AmapStaticMapClient
 from app.main import create_app
@@ -21,10 +22,12 @@ def map_png(with_traffic: bool, width: int, height: int) -> bytes:
 
 def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
     observed_sizes: list[str] = []
+    observed_zooms: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         size = request.url.params["size"]
         observed_sizes.append(size)
+        observed_zooms.append(request.url.params["zoom"])
         width, height = (int(value) for value in size.split("*"))
         return httpx.Response(
             200,
@@ -55,6 +58,10 @@ def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
                 "aspect_ratio": "4:3",
             },
         )
+        # Simulate an area saved by a version that allowed zoom 17.
+        with client.app.state.database.session_factory() as session:
+            session.execute(text("UPDATE area_profiles SET zoom = 17"))
+            session.commit()
         calibration = client.post(f"/api/hubs/{hub_id}/calibration")
         traffic_preview = client.get(f"/api/hubs/{hub_id}/calibration/traffic")
         confirmation = client.post(f"/api/hubs/{hub_id}/calibration/confirm")
@@ -67,3 +74,4 @@ def test_area_must_be_compared_and_confirmed_before_it_is_calibrated(tmp_path):
     assert confirmation.json()["calibration_status"] == "calibrated"
     assert confirmation.json()["calibrated_at"] is not None
     assert observed_sizes == ["1024*768", "1024*768"]
+    assert observed_zooms == ["15", "15"]

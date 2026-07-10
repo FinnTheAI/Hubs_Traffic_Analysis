@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session, selectinload
 from app.amap import AmapStaticMapClient, AmapStaticMapError, StaticMapRequest
 from app.audit import record_audit
 from app.database import Database
-from app.hubs import area_payload
+from app.geo import Bounds, map_view_for_bounds
+from app.hubs import TRAFFIC_SAFE_MAX_ZOOM, area_payload
 from app.models import Hub
 
 
@@ -58,6 +59,21 @@ def create_calibration_router(
         hub = get_hub_with_area(hub_id, session)
         area = hub.area
         assert area is not None
+        # Recompute here as well so areas saved before the traffic-safe zoom
+        # cap was introduced cannot keep producing blank zoom-17 overlays.
+        view = map_view_for_bounds(
+            Bounds(west=area.west, south=area.south, east=area.east, north=area.north),
+            width=area.image_width,
+            height=area.image_height,
+            max_zoom=TRAFFIC_SAFE_MAX_ZOOM,
+        )
+        area.center_lng = view.center_lng
+        area.center_lat = view.center_lat
+        area.zoom = view.zoom
+        area.actual_west = view.actual_bounds.west
+        area.actual_south = view.actual_bounds.south
+        area.actual_east = view.actual_bounds.east
+        area.actual_north = view.actual_bounds.north
         request_values = {
             "center_lng": area.center_lng,
             "center_lat": area.center_lat,

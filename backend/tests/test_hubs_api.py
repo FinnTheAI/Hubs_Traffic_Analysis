@@ -51,3 +51,27 @@ def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
     assert saved_area["actual_east"] >= 113.281
     assert saved_area["actual_north"] >= 22.997
     assert refreshed_hub.json()["area"]["version"] == 1
+
+
+def test_small_area_is_capped_at_traffic_safe_zoom(tmp_path):
+    settings = Settings(
+        auth_required=False,
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+
+    with TestClient(create_app(settings)) as client:
+        hub_id = client.get("/api/hubs").json()[-1]["id"]
+        response = client.put(
+            f"/api/hubs/{hub_id}/area",
+            json={
+                "west": 113.3208157564,
+                "south": 23.147104,
+                "east": 113.32924124356,
+                "north": 23.154851,
+                "aspect_ratio": "1:1",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.json()["zoom"] == 16

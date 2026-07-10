@@ -31,6 +31,11 @@ IMAGE_SIZES = {
     "16:9": (1024, 576),
 }
 
+# AMap's static-map traffic overlay can return a valid image without drawing
+# traffic lines at zoom 17. Zoom 16 is the highest level verified to render the
+# overlay consistently around all ten configured transport hubs.
+TRAFFIC_SAFE_MAX_ZOOM = 16
+
 
 class AreaInput(BaseModel):
     west: float
@@ -141,7 +146,10 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
                 selected_bounds, width=image_width, height=image_height
             )
             view = map_view_for_bounds(
-                selected_bounds, width=image_width, height=image_height
+                selected_bounds,
+                width=image_width,
+                height=image_height,
+                max_zoom=TRAFFIC_SAFE_MAX_ZOOM,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
