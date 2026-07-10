@@ -1,16 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api } from "./api";
-import type { CaptureTask, Hub } from "./types";
+import type { CaptureItem, CaptureTask, ExportArtifact, Hub, TaskDetail } from "./types";
 
-export default function TaskPanel({
-  hubs,
-  tasks,
-  onTasksChanged
-}: {
-  hubs: Hub[];
-  tasks: CaptureTask[];
-  onTasksChanged: () => Promise<void>;
+const statusLabels: Record<string, string> = {
+  scheduled: "待采集", running: "采集中", completed: "已完成", cancelled: "已取消",
+  success: "成功", missing: "缺失", pending: "待采集", retrying: "重试中"
+};
+
+export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
+  hubs: Hub[]; tasks: CaptureTask[]; onTasksChanged: () => Promise<void>;
 }) {
   const [candidateDate, setCandidateDate] = useState("");
   const [dates, setDates] = useState<string[]>([]);
@@ -19,118 +18,128 @@ export default function TaskPanel({
     [hubs]
   );
   const [selectedHubIds, setSelectedHubIds] = useState<number[]>([]);
+  const [selectedTask, setSelectedTask] = useState<TaskDetail | null>(null);
+  const [items, setItems] = useState<CaptureItem[]>([]);
+  const [artifact, setArtifact] = useState<ExportArtifact | null>(null);
+  const [hubFilter, setHubFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [visibleCount, setVisibleCount] = useState(48);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const addDate = () => {
-    if (!candidateDate) return;
-    setDates((current) => [...new Set([...current, candidateDate])].sort());
-    setCandidateDate("");
-  };
+  useEffect(() => {
+    const timer = window.setInterval(() => void onTasksChanged(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [onTasksChanged]);
+
+  useEffect(() => {
+    if (!artifact || artifact.status !== "pending") return;
+    const timer = window.setInterval(async () => {
+      try { setArtifact(await api.exportStatus(artifact.status_url)); }
+      catch (error) { setMessage((error as Error).message); }
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [artifact]);
 
   const createTasks = async () => {
-    setBusy(true);
-    setMessage("");
+    setBusy(true); setMessage("");
     try {
       await api.createTasks(dates, selectedHubIds);
-      setDates([]);
-      await onTasksChanged();
-      setMessage("典型日任务已创建，浏览器关闭后后端仍会继续采集");
-    } catch (error) {
-      setMessage((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
+      setDates([]); await onTasksChanged();
+      setMessage("典型日任务已创建；关闭浏览器后，后台采集仍会继续。");
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
   };
+
+  const openTask = async (taskId: number) => {
+    setMessage("");
+    try {
+      const [detail, nextItems] = await Promise.all([api.task(taskId), api.taskItems(taskId)]);
+      setSelectedTask(detail); setItems(nextItems); setArtifact(null);
+      setHubFilter("all"); setStatusFilter("all"); setVisibleCount(48);
+    } catch (error) { setMessage((error as Error).message); }
+  };
+
+  const createExport = async () => {
+    if (!selectedTask) return;
+    setBusy(true);
+    try {
+      const pending = await api.createExport(selectedTask.id);
+      setArtifact(await api.exportStatus(pending.status_url));
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const hubNames = new Map(selectedTask?.snapshots.map((hub) => [hub.hub_id, hub.hub_name]));
+  const filteredItems = items.filter((item) =>
+    (hubFilter === "all" || item.hub_id === Number(hubFilter))
+    && (statusFilter === "all" || item.status === statusFilter)
+  );
 
   return (
     <section className="task-page">
-      <header className="panel-heading">
-        <div>
-          <span className="eyebrow">15分钟颗粒度 · 00:00—23:45</span>
-          <h2>典型日采集任务</h2>
-          <p>每个日期独立生成日任务和ZIP归档。</p>
-        </div>
-      </header>
+      <header className="panel-heading"><div>
+        <span className="eyebrow">15分钟颗粒度 · 00:00—23:45</span>
+        <h2>典型日采集任务</h2><p>每个日期独立生成日任务和 ZIP 归档，页面每 15 秒自动刷新。</p>
+      </div></header>
       <div className="planner-card">
         <div className="date-builder">
-          <input
-            type="date"
-            min={new Date().toISOString().slice(0, 10)}
-            value={candidateDate}
-            onChange={(event) => setCandidateDate(event.target.value)}
-          />
-          <button className="secondary" onClick={addDate}>添加日期</button>
-          <div className="date-chips">
-            {dates.map((date) => (
-              <button key={date} className="chip" onClick={() => setDates(dates.filter((item) => item !== date))}>
-                {date} ×
-              </button>
-            ))}
-          </div>
+          <input aria-label="采集日期" type="date" min={new Date().toISOString().slice(0, 10)} value={candidateDate} onChange={(event) => setCandidateDate(event.target.value)} />
+          <button className="secondary" onClick={() => {
+            if (candidateDate) setDates((current) => [...new Set([...current, candidateDate])].sort());
+            setCandidateDate("");
+          }}>添加日期</button>
+          <div className="date-chips">{dates.map((date) => (
+            <button key={date} className="chip" onClick={() => setDates(dates.filter((item) => item !== date))}>{date} ×</button>
+          ))}</div>
         </div>
         <div className="hub-checklist">
-          <label className="select-all">
-            <input
-              type="checkbox"
-              checked={calibratedIds.length > 0 && selectedHubIds.length === calibratedIds.length}
-              onChange={(event) => setSelectedHubIds(event.target.checked ? calibratedIds : [])}
-            />
-            选择全部已校准枢纽
-          </label>
+          <label className="select-all"><input type="checkbox" checked={calibratedIds.length > 0 && selectedHubIds.length === calibratedIds.length} onChange={(event) => setSelectedHubIds(event.target.checked ? calibratedIds : [])} />选择全部已校准枢纽</label>
           {hubs.map((hub) => {
             const calibrated = hub.area?.calibration_status === "calibrated";
-            return (
-              <label key={hub.id} className={!calibrated ? "disabled" : ""}>
-                <input
-                  type="checkbox"
-                  disabled={!calibrated}
-                  checked={selectedHubIds.includes(hub.id)}
-                  onChange={(event) =>
-                    setSelectedHubIds(
-                      event.target.checked
-                        ? [...selectedHubIds, hub.id]
-                        : selectedHubIds.filter((id) => id !== hub.id)
-                    )
-                  }
-                />
-                {hub.name} {!calibrated && <small>待校准</small>}
-              </label>
-            );
+            return <label key={hub.id} className={!calibrated ? "disabled" : ""}>
+              <input type="checkbox" disabled={!calibrated} checked={selectedHubIds.includes(hub.id)} onChange={(event) => setSelectedHubIds(event.target.checked ? [...selectedHubIds, hub.id] : selectedHubIds.filter((id) => id !== hub.id))} />
+              {hub.name} {!calibrated && <small>待校准</small>}
+            </label>;
           })}
         </div>
-        <div className="estimate">
-          预计生成 <strong>{dates.length * selectedHubIds.length * 96}</strong> 张图片
-        </div>
-        <button disabled={busy || dates.length === 0 || selectedHubIds.length === 0} onClick={createTasks}>
-          创建典型日任务
-        </button>
+        <div className="estimate">预计生成 <strong>{dates.length * selectedHubIds.length * 96}</strong> 张图片</div>
+        <button disabled={busy || dates.length === 0 || selectedHubIds.length === 0} onClick={createTasks}>创建典型日任务</button>
         {message && <p className="inline-message">{message}</p>}
       </div>
       <div className="task-list">
-        {tasks.map((task) => (
-          <article key={task.id}>
-            <div>
-              <strong>{task.capture_date}</strong>
-              <span>{task.expected_count} 张 · {task.interval_minutes}分钟</span>
-            </div>
-            <span className={`status-pill ${task.status}`}>{task.status}</span>
-            {task.status === "completed" && (
-              <button
-                className="secondary"
-                onClick={async () => {
-                  const artifact = await api.createExport(task.id);
-                  setMessage(`导出正在生成：${artifact.status_url}`);
-                }}
-              >
-                生成ZIP
-              </button>
-            )}
-          </article>
-        ))}
+        {tasks.map((task) => <article key={task.id}>
+          <div><strong>{task.capture_date}</strong><span>{task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
+          <span className={`status-pill ${task.status}`}>{statusLabels[task.status] ?? task.status}</span>
+          <button className="secondary" onClick={() => void openTask(task.id)}>查看详情</button>
+          {task.status === "scheduled" && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}
+        </article>)}
         {tasks.length === 0 && <div className="empty-state">还没有采集任务</div>}
       </div>
+      {selectedTask && <section className="task-detail">
+        <div className="detail-heading"><div><span className="eyebrow">任务 #{selectedTask.id}</span><h3>{selectedTask.capture_date} 采集结果</h3></div>
+          {(["running", "completed"].includes(selectedTask.status)) && <button disabled={busy} onClick={createExport}>{selectedTask.status === "running" ? "导出当前结果" : "生成 ZIP"}</button>}
+        </div>
+        <div className="count-grid">{Object.entries(selectedTask.item_counts).map(([status, count]) => <span key={status}><strong>{statusLabels[status] ?? status} {count}</strong></span>)}</div>
+        {artifact?.status === "pending" && <p className="inline-message">ZIP 正在生成…</p>}
+        {artifact?.status === "failed" && <p className="global-error">ZIP 生成失败：{artifact.error_summary}</p>}
+        {artifact?.status === "ready" && artifact.download_url && <a className="download-link" href={artifact.download_url}>下载 ZIP</a>}
+        <div className="result-filters">
+          <label>枢纽 <select value={hubFilter} onChange={(event) => { setHubFilter(event.target.value); setVisibleCount(48); }}><option value="all">全部</option>{selectedTask.snapshots.map((hub) => <option key={hub.hub_id} value={hub.hub_id}>{hub.hub_name}</option>)}</select></label>
+          <label>状态 <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setVisibleCount(48); }}><option value="all">全部</option><option value="success">成功</option><option value="missing">缺失</option><option value="retrying">重试中</option><option value="pending">待采集</option></select></label>
+          <span>显示 {Math.min(visibleCount, filteredItems.length)} / {filteredItems.length}</span>
+        </div>
+        <div className="image-grid">{filteredItems.slice(0, visibleCount).map((item) => {
+          const time = new Date(item.scheduled_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+          const name = hubNames.get(item.hub_id) ?? `枢纽 ${item.hub_id}`;
+          const imageUrl = `/api/tasks/${selectedTask.id}/items/${item.id}/image`;
+          return <figure key={item.id}>{item.status === "success"
+            ? <a href={imageUrl} target="_blank" rel="noreferrer"><img loading="lazy" src={imageUrl} alt={`${name} ${time}`} /></a>
+            : <div className="missing-image">{statusLabels[item.status] ?? item.status}</div>}
+            <figcaption>{name} · {time} · {item.status === "success" ? (item.validation_status === "verified" ? "已校验" : "待检查") : (item.error_summary ?? "尚无图片")}</figcaption></figure>;
+        })}</div>
+        {visibleCount < filteredItems.length && <button className="secondary load-more" onClick={() => setVisibleCount((count) => count + 48)}>加载更多</button>}
+      </section>}
     </section>
   );
 }
-

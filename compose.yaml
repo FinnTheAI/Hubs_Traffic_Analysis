@@ -1,0 +1,33 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    environment:
+      APP_DATABASE_URL: sqlite:////app/backend/data/traffic.db
+      APP_STORAGE_ROOT: /app/backend/storage
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/data:/app/backend/data
+      - ./backend/storage:/app/backend/storage
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 15s
+      timeout: 6s
+      retries: 4
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      APP_DATABASE_URL: sqlite:////app/backend/data/traffic.db
+      APP_STORAGE_ROOT: /app/backend/storage
+    command: ["python", "scripts/run_worker.py"]
+    volumes:
+      - ./backend/data:/app/backend/data
+      - ./backend/storage:/app/backend/storage
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy

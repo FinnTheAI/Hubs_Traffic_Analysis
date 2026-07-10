@@ -20,10 +20,78 @@
 ## 当前状态
 
 - 需求与总体方案：已确认
-- 核心 MVP：前后端、采集 Worker、任务与导出链路已完成首轮实现
-- 真实 API：高德 Web 服务 Key、JS API Key 和 JsCode 已配置；武汉站 1024×1024 彩色实时路况静态图调用成功
-- 自动化验证：后端核心测试、前端界面测试、类型检查与生产构建已通过阶段性检查
-- 当前阶段：进入联调验收，尚需完成 10 个枢纽逐一校准、全天试采、正式部署与最终代码审查
+- 核心 MVP：前后端、采集 Worker、任务监控、图片库、任务取消、审计与 ZIP 下载链路已完成
+- 真实 API：10 个枢纽均已取得 1024×1024 的 `traffic=0/1` 对照图，彩色实时路况图层验证通过
+- 默认范围：10 个枢纽约 2km×2km 的初始范围已保存并校准，可在地图中继续微调
+- 自动化验证：后端测试、前端界面测试、类型检查、生产构建与浏览器端到端检查均已通过
+- 当前阶段：MVP 可交付验收；首次正式典型日前仍应完成短时试采，全天 960 张试采需在真实日期结束后验收
+
+## Windows 本机启动
+
+首次安装：
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+cd ..\frontend
+npm install
+```
+
+确认根目录 `.env` 已配置后，在项目根目录执行：
+
+```powershell
+.\scripts\start-local.ps1
+```
+
+浏览器打开 <http://127.0.0.1:8000>。若 8000 端口被占用，可执行
+`.\scripts\start-local.ps1 -Port 8010`。停止服务：
+
+```powershell
+.\scripts\stop-local.ps1
+```
+
+脚本会构建前端，并把 API、独立采集 Worker 和临时防休眠进程隐藏运行；关闭浏览器不影响采集。
+防休眠仅在本项目进程运行期间生效，执行停止脚本后自动恢复。正式采集期间仍请保持电脑接通电源，
+不要关机、注销 Windows 或手动休眠，并确保网络稳定。
+
+任务开始后即可在“查看详情”中浏览已采图片并选择“导出当前结果”；该阶段性 ZIP 会把尚未到时刻的
+项目标记为待采集。完整日最终 ZIP 请在 23:45 批次结束后重新生成。
+
+## Docker 部署
+
+安装 Docker 后，在根目录执行：
+
+```powershell
+docker compose up -d --build
+docker compose ps
+```
+
+`api` 与 `worker` 共享 `backend/data` 和 `backend/storage`。正式部署前请设置 HTTPS、
+`APP_SESSION_HTTPS_ONLY=true`、NTP 校时、磁盘监控和定期备份。
+
+## 验证命令
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check app tests scripts
+.\.venv\Scripts\python.exe scripts\verify_amap.py
+
+cd ..\frontend
+npm test -- --run
+npm run typecheck
+npm run build
+```
+
+真实 API 检查结果写入被 Git 忽略的 `backend/storage/real-check/`，不会包含 Key。
+
+采集前可执行安全检查（不会回显 Key）：
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\preflight.py --date 2026-07-11
+```
 
 ## 核心原则
 

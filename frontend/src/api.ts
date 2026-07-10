@@ -1,4 +1,13 @@
-import type { AreaProfile, CaptureTask, ConfigStatus, Hub, MapConfig } from "./types";
+import type {
+  AreaProfile,
+  CaptureItem,
+  CaptureTask,
+  ConfigStatus,
+  ExportArtifact,
+  Hub,
+  MapConfig,
+  TaskDetail
+} from "./types";
 
 export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
@@ -42,6 +51,10 @@ export const api = {
   configStatus: () => apiFetch<ConfigStatus>("/api/config/status"),
   mapConfig: () => apiFetch<MapConfig>("/api/config/map"),
   tasks: () => apiFetch<CaptureTask[]>("/api/tasks"),
+  task: (taskId: number) => apiFetch<TaskDetail>(`/api/tasks/${taskId}`),
+  taskItems: (taskId: number) => apiFetch<CaptureItem[]>(`/api/tasks/${taskId}/items?limit=2000`),
+  cancelTask: (taskId: number) =>
+    apiFetch<CaptureTask>(`/api/tasks/${taskId}/cancel`, { method: "POST" }),
   saveArea: (hubId: number, area: Pick<AreaProfile, "west" | "south" | "east" | "north">) =>
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/area`, {
       method: "PUT",
@@ -57,5 +70,6 @@ export const api = {
       body: JSON.stringify({ dates, hub_ids: hubIds })
     }),
   createExport: (taskId: number) =>
-    apiFetch<{ status_url: string }>(`/api/tasks/${taskId}/exports`, { method: "POST" })
+    apiFetch<ExportArtifact>(`/api/tasks/${taskId}/exports`, { method: "POST" }),
+  exportStatus: (statusUrl: string) => apiFetch<ExportArtifact>(statusUrl)
 };

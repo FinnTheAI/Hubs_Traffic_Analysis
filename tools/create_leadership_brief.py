@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = ROOT / "deliverables"
 ASSET_DIR = ROOT / "artifacts" / "leadership-brief-assets"
 OUTPUT_PATH = OUTPUT_DIR / "枢纽区实时路况图片采集系统_技术路径与开发路线.docx"
-TRAFFIC_IMAGE = ROOT / "backend" / "storage" / "real-check" / "wuhan-traffic.png"
+TRAFFIC_IMAGE = ROOT / "backend" / "storage" / "real-check" / "武汉站" / "traffic.png"
 FLOW_IMAGE = ASSET_DIR / "technical-route.png"
 
 NAVY = "0B2545"
@@ -328,7 +328,7 @@ def set_image_alt(inline_shape, description: str, title: str):
 def add_metadata(doc):
     rows = [
         ("汇报主题", "项目技术路径与后续开发路线"),
-        ("当前阶段", "核心 MVP 已完成首轮实现，进入联调验收"),
+        ("当前阶段", "核心 MVP 已完成本机验收，可进入典型日试运行"),
         ("数据用途", "个人及课题组内部研究，不对外公开"),
         ("更新时间", "2026 年 7 月 10 日"),
     ]
@@ -369,7 +369,7 @@ def build_document():
     add_callout(
         doc,
         "一句话结论",
-        "核心链路已打通，真实高德 API 已验证；下一步集中完成 10 个枢纽校准、全天试采和正式部署。",
+        "核心链路已打通，10 个枢纽真实高德 API 与初始范围校准均已验证；下一步集中完成典型日试采和正式部署。",
         fill="E7F2FF",
         accent=BLUE,
     )
@@ -429,7 +429,7 @@ def build_document():
     add_callout(
         doc,
         "验证结果",
-        "已成功返回 1024 x 1024 PNG，并通过 traffic=0 / traffic=1 像素差异检测与人工目视检查。",
+        "10 个枢纽均成功返回 1024 x 1024 PNG，并通过 traffic=0 / traffic=1 差异检测；彩色实时路况已目视检查。",
         fill="E6F5F2",
         accent=GREEN,
     )
@@ -441,18 +441,19 @@ def build_document():
         doc,
         ["模块", "当前成果", "状态"],
         [
-            ("高德接入", "三项凭证已配置；武汉站真实彩色路况图验证成功", "已验证"),
-            ("Web 系统", "枢纽切换、实时地图、矩形框选、校准、任务创建", "已实现"),
+            ("高德接入", "三项凭证已配置；10 个枢纽真实彩色路况图验证成功", "已验证"),
+            ("Web 系统", "实时地图、范围校准、任务监控、图片库与下载", "已实现"),
             ("采集引擎", "15 分钟调度、QPS 限流、重试、缺失标记与恢复", "已实现"),
             ("数据归档", "PNG、CSV、JSON、失败清单、SHA-256 与 ZIP", "已实现"),
-            ("正式运行", "10 个枢纽校准、全天试采、部署与最终审查", "待完成"),
+            ("初始范围", "10 个默认范围已保存并校准，可按研究需要微调", "已完成"),
+            ("正式运行", "短时试采、全天试采与服务器部署", "待完成"),
         ],
         [1800, 5760, 1800],
         status_column=2,
     )
 
     add_heading(doc, "下一阶段安排", 1)
-    add_number(doc, "完成 MVP 验收。", " 完成最新回归、Web 端真实地图联调、10 个枢纽逐一校准和短时试采。")
+    add_number(doc, "完成业务复核。", " 在地图上复核 10 个初始范围，按实际研究需要微调并重新校准。")
     add_number(doc, "完成典型日试运行。", " 选择一个完整 24 小时窗口，核对 960 个采集项及导出包。")
     add_number(doc, "正式部署与稳定运行。", " 上线全天在线服务器，完善 Docker、迁移、备份、日志和 Worker 监控。")
     add_number(doc, "进入研究使用。", " 支持更多典型日期预约、完整率统计和面向 Python/R/Excel 的稳定清单。")
@@ -486,7 +487,7 @@ def build_document():
     add_callout(
         doc,
         "建议",
-        "同意项目继续进入联调验收与试运行阶段；近期资源优先投入 10 个枢纽范围确认、全天典型日试采和正式部署，不在本阶段扩展矢量数据或 5 分钟颗粒度。",
+        "同意项目进入典型日试运行与正式部署阶段；近期资源优先投入最终范围复核、全天典型日试采和服务器运维条件，不在本阶段扩展矢量数据或 5 分钟颗粒度。",
         fill="E7F2FF",
         accent=BLUE,
     )

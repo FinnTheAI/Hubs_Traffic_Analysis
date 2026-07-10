@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.amap import AmapStaticMapClient, AmapStaticMapError, StaticMapRequest
+from app.audit import record_audit
 from app.database import Database
 from app.hubs import area_payload
 from app.models import Hub
@@ -108,8 +109,15 @@ def create_calibration_router(
             raise HTTPException(status_code=409, detail="请先生成并检查校准对照图")
         area.calibration_status = "calibrated"
         area.calibrated_at = datetime.now(ZoneInfo(timezone))
+        record_audit(
+            session,
+            action="area.calibrated",
+            entity_type="hub",
+            entity_id=hub.id,
+            timezone=timezone,
+            detail=f"area_version={area.version}",
+        )
         session.commit()
         return area_payload(area) or {}
 
     return router
-

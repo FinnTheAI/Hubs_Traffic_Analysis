@@ -1,3 +1,8 @@
+import json
+import shutil
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -7,6 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 # Import models before creating the schema so SQLAlchemy registers all tables.
 from app import models  # noqa: F401
 from app.amap import AmapStaticMapClient
+from app.audit import create_audit_router
 from app.auth import create_auth_dependency, create_auth_router
 from app.calibration import create_calibration_router
 from app.database import Database
@@ -39,7 +45,10 @@ def create_app(
     seed_hubs(database)
     app.state.database = database
     app.include_router(create_auth_router(app_settings))
-    app.include_router(create_hubs_router(database), dependencies=protected)
+    app.include_router(create_audit_router(database), dependencies=protected)
+    app.include_router(
+        create_hubs_router(database, app_settings.timezone), dependencies=protected
+    )
     amap_client = static_map_client or AmapStaticMapClient(
         key=app_settings.amap_web_service_key
     )
@@ -73,10 +82,37 @@ def create_app(
         except Exception:
             database_ok = False
         app_settings.storage_root.mkdir(parents=True, exist_ok=True)
+        worker_status = {"status": "offline", "updated_at": None, "processed_in_last_cycle": 0}
+        heartbeat_path = app_settings.storage_root / "worker-heartbeat.json"
+        if heartbeat_path.is_file():
+            try:
+                heartbeat = json.loads(heartbeat_path.read_text(encoding="utf-8"))
+                updated_at = datetime.fromisoformat(heartbeat["updated_at"])
+                if updated_at.tzinfo is None:
+                    updated_at = updated_at.replace(tzinfo=ZoneInfo(app_settings.timezone))
+                age_seconds = (
+                    datetime.now(ZoneInfo(app_settings.timezone)) - updated_at
+                ).total_seconds()
+                worker_status = {
+                    "status": "online" if age_seconds <= 15 else "stale",
+                    "updated_at": updated_at.isoformat(),
+                    "processed_in_last_cycle": int(
+                        heartbeat.get("processed_in_last_cycle", 0)
+                    ),
+                }
+            except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+                worker_status["status"] = "invalid"
+        disk_free_bytes = shutil.disk_usage(app_settings.storage_root).free
         return {
-            "status": "ok" if database_ok else "degraded",
+            "status": (
+                "ok"
+                if database_ok and worker_status["status"] in {"online", "offline"}
+                else "degraded"
+            ),
             "database": database_ok,
             "storage": app_settings.storage_root.is_dir(),
+            "disk_free_bytes": disk_free_bytes,
+            "worker": worker_status,
             "static_maps_configured": Settings.configured(
                 app_settings.amap_web_service_key
             ),

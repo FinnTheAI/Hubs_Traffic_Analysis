@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record_audit
 from app.database import Database
 from app.geo import Bounds, map_view_for_bounds
 from app.models import AreaProfile, Hub
@@ -86,7 +87,7 @@ def hub_payload(hub: Hub) -> dict:
     }
 
 
-def create_hubs_router(database: Database) -> APIRouter:
+def create_hubs_router(database: Database, timezone: str) -> APIRouter:
     router = APIRouter(prefix="/api/hubs", tags=["hubs"])
 
     def get_session() -> Generator[Session, None, None]:
@@ -145,6 +146,14 @@ def create_hubs_router(database: Database) -> APIRouter:
             for key, value in values.items():
                 setattr(hub.area, key, value)
             hub.area.version += 1
+        record_audit(
+            session,
+            action="area.saved",
+            entity_type="hub",
+            entity_id=hub.id,
+            timezone=timezone,
+            detail=f"area_version={hub.area.version}",
+        )
         session.commit()
         return area_payload(hub.area) or {}
 

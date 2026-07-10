@@ -1,0 +1,85 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+
+import TaskPanel from "./TaskPanel";
+
+afterEach(() => vi.restoreAllMocks());
+
+test("completed task exposes progress, captured images, and export download", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/tasks/7") {
+        return Response.json({
+          id: 7,
+          capture_date: "2099-03-01",
+          timezone: "Asia/Hong_Kong",
+          interval_minutes: 15,
+          status: "completed",
+          expected_count: 96,
+          created_at: "2099-02-01T00:00:00+08:00",
+          item_counts: { success: 95, missing: 1 },
+          snapshots: [{ hub_id: 1, hub_name: "广州南站" }]
+        });
+      }
+      if (url === "/api/tasks/7/items?limit=2000") {
+        return Response.json([
+          {
+            id: 11,
+            task_id: 7,
+            hub_id: 1,
+            scheduled_at: "2099-03-01T00:00:00+08:00",
+            captured_at: "2099-03-01T00:00:04+08:00",
+            status: "success",
+            attempt_count: 1,
+            storage_key: "capture.png",
+            validation_status: "verified"
+          }
+        ]);
+      }
+      if (url === "/api/tasks/7/exports" && init?.method === "POST") {
+        return Response.json({ id: 4, status: "pending", status_url: "/api/exports/4" });
+      }
+      if (url === "/api/exports/4") {
+        return Response.json({
+          id: 4,
+          status: "ready",
+          status_url: "/api/exports/4",
+          download_url: "/api/exports/4/download"
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    })
+  );
+
+  render(
+    <TaskPanel
+      hubs={[]}
+      tasks={[{
+        id: 7,
+        capture_date: "2099-03-01",
+        timezone: "Asia/Hong_Kong",
+        interval_minutes: 15,
+        status: "completed",
+        expected_count: 96,
+        created_at: "2099-02-01T00:00:00+08:00"
+      }]}
+      onTasksChanged={vi.fn(async () => undefined)}
+    />
+  );
+
+  await user.click(screen.getByRole("button", { name: "查看详情" }));
+  expect(await screen.findByText("成功 95")).toBeVisible();
+  expect(screen.getByAltText("广州南站 00:00")).toHaveAttribute(
+    "src",
+    "/api/tasks/7/items/11/image"
+  );
+  await user.click(screen.getByRole("button", { name: "生成 ZIP" }));
+  expect(await screen.findByRole("link", { name: "下载 ZIP" })).toHaveAttribute(
+    "href",
+    "/api/exports/4/download"
+  );
+});

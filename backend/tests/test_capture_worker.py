@@ -3,6 +3,7 @@ from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
@@ -148,3 +149,75 @@ def test_worker_retries_three_times_within_window_then_marks_item_missing(tmp_pa
     assert len(missing_items) == 1
     assert missing_items[0]["attempt_count"] == 3
     assert "DAILY_QUERY_OVER_LIMIT" in missing_items[0]["error_summary"]
+
+
+def test_new_worker_recovers_an_expired_lease_after_process_crash(tmp_path):
+    request_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        if request_count == 3:
+            raise RuntimeError("simulated worker crash")
+        return httpx.Response(
+            200,
+            content=map_png(request.url.params["traffic"] == "1"),
+            headers={"content-type": "image/png"},
+        )
+
+    zone = ZoneInfo("Asia/Hong_Kong")
+    capture_date = datetime.now(zone).date()
+    settings = Settings(
+        auth_required=False,
+        amap_web_service_key="web-secret-key",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+    amap_client = AmapStaticMapClient(
+        key=settings.amap_web_service_key,
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app(settings, static_map_client=amap_client)
+
+    with TestClient(app) as client:
+        hub = client.get("/api/hubs").json()[0]
+        client.put(
+            f"/api/hubs/{hub['id']}/area",
+            json={"west": 113.257, "south": 22.979, "east": 113.281, "north": 22.997},
+        )
+        client.post(f"/api/hubs/{hub['id']}/calibration")
+        client.post(f"/api/hubs/{hub['id']}/calibration/confirm")
+        task = client.post(
+            "/api/tasks",
+            json={"dates": [capture_date.isoformat()], "hub_ids": [hub["id"]]},
+        ).json()[0]
+        midnight = datetime.combine(capture_date, time.min, tzinfo=zone)
+        crashed_worker = CaptureWorker(
+            database=app.state.database,
+            amap_client=amap_client,
+            storage_root=settings.storage_root,
+            timezone=settings.timezone,
+            max_qps=3,
+            sleep=lambda _: None,
+        )
+        with pytest.raises(RuntimeError, match="simulated worker crash"):
+            crashed_worker.run_once(now=midnight, limit=1)
+
+        recovered_worker = CaptureWorker(
+            database=app.state.database,
+            amap_client=amap_client,
+            storage_root=settings.storage_root,
+            timezone=settings.timezone,
+            max_qps=3,
+            sleep=lambda _: None,
+        )
+        processed = recovered_worker.run_once(
+            now=midnight.replace(minute=2, second=1), limit=1
+        )
+        items = client.get(
+            f"/api/tasks/{task['id']}/items", params={"status": "success"}
+        ).json()
+
+    assert processed == 1
+    assert len(items) == 1
+    assert items[0]["attempt_count"] == 2

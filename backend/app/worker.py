@@ -51,6 +51,7 @@ class CaptureWorker:
     def run_once(self, *, now: datetime | None = None, limit: int = 10) -> int:
         current = now or datetime.now(self._zone)
         database_now = current.replace(tzinfo=None)
+        self._recover_stale_leases(current)
         with self._database.session_factory() as session:
             items = session.scalars(
                 select(CaptureItem)
@@ -76,6 +77,31 @@ class CaptureWorker:
             self._process_item(item_id, current)
             processed += 1
         return processed
+
+    def _recover_stale_leases(self, current: datetime) -> None:
+        database_now = current.replace(tzinfo=None)
+        with self._database.session_factory() as session:
+            stale_items = session.scalars(
+                select(CaptureItem).where(
+                    CaptureItem.status == "running",
+                    CaptureItem.lease_until <= database_now,
+                )
+            ).all()
+            for item in stale_items:
+                scheduled_at = item.scheduled_at
+                if scheduled_at.tzinfo is None:
+                    scheduled_at = scheduled_at.replace(tzinfo=self._zone)
+                if current > scheduled_at + timedelta(minutes=3) or item.attempt_count >= 3:
+                    item.status = "missing"
+                    item.next_attempt_at = None
+                    item.error_summary = "Worker中断且已超过恢复条件"
+                else:
+                    item.status = "retrying"
+                    item.next_attempt_at = database_now
+                    item.error_summary = "Worker中断后自动恢复"
+                item.lease_until = None
+            if stale_items:
+                session.commit()
 
     def _process_item(self, item_id: int, current: datetime) -> None:
         database_now = current.replace(tzinfo=None)
@@ -201,4 +227,3 @@ class CaptureWorker:
             task.finished_at = now
         else:
             task.status = "running"
-

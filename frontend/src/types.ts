@@ -47,9 +47,34 @@ export type CaptureTask = {
   created_at: string;
 };
 
+export type TaskDetail = CaptureTask & {
+  item_counts: Record<string, number>;
+  snapshots: Array<{ hub_id: number; hub_name: string }>;
+};
+
+export type CaptureItem = {
+  id: number;
+  task_id: number;
+  hub_id: number;
+  scheduled_at: string;
+  captured_at: string | null;
+  status: string;
+  attempt_count: number;
+  storage_key: string | null;
+  validation_status: string | null;
+  error_summary?: string | null;
+};
+
+export type ExportArtifact = {
+  id: number;
+  status: "pending" | "ready" | "failed";
+  status_url: string;
+  download_url?: string | null;
+  error_summary?: string | null;
+};
+
 export type MapConfig = {
   key: string;
   version: "2.0";
   service_host: string;
 };
-

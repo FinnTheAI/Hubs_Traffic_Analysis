@@ -6,6 +6,7 @@ from PIL import Image, ImageDraw
 
 from app.amap import AmapStaticMapClient
 from app.main import create_app
+from app.models import AreaProfile
 from app.settings import Settings
 
 
@@ -74,3 +75,36 @@ def test_multiple_dates_create_independent_daily_tasks_with_frozen_areas(tmp_pat
     assert first_task_before_edit["snapshots"][0]["west"] == 113.257
     assert first_task_after_edit["snapshots"][0]["west"] == 113.257
     assert first_task_after_edit["item_counts"] == {"pending": 192}
+
+
+def test_scheduled_task_can_be_cancelled(tmp_path):
+    settings = Settings(
+        auth_required=False,
+        amap_web_service_key="web-secret-key",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+        storage_root=tmp_path / "storage",
+    )
+    with TestClient(create_app(settings)) as client:
+        hub = client.get("/api/hubs").json()[0]
+        client.put(
+            f"/api/hubs/{hub['id']}/area",
+            json={"west": 113.25, "south": 22.98, "east": 113.27, "north": 23.0},
+        )
+        # Calibration confirmation is the public prerequisite for scheduling.
+        with client.app.state.database.session_factory() as session:
+            area = session.query(AreaProfile).one()
+            area.calibration_status = "calibrated"
+            session.commit()
+        task = client.post(
+            "/api/tasks", json={"dates": ["2099-02-01"], "hub_ids": [hub["id"]]}
+        ).json()[0]
+
+        response = client.post(f"/api/tasks/{task['id']}/cancel")
+        detail = client.get(f"/api/tasks/{task['id']}").json()
+        audit_actions = [entry["action"] for entry in client.get("/api/audit").json()]
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+    assert detail["item_counts"] == {"cancelled": 96}
+    assert "task.created" in audit_actions
+    assert "task.cancelled" in audit_actions

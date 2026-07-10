@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record_audit
 from app.database import Database
 from app.models import CaptureItem, CaptureTask, ExportArtifact
 
@@ -194,14 +195,23 @@ def create_exports_router(database: Database, storage_root: Path, timezone: str)
         task = session.get(CaptureTask, task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="采集任务不存在")
-        if task.status != "completed":
-            raise HTTPException(status_code=409, detail="日任务尚未完成，暂不能导出")
+        if task.status not in {"running", "completed"}:
+            raise HTTPException(status_code=409, detail="任务开始采集后才能导出")
         artifact = ExportArtifact(
             task_id=task_id,
             status="pending",
             created_at=datetime.now(zone),
         )
         session.add(artifact)
+        session.flush()
+        record_audit(
+            session,
+            action="export.created",
+            entity_type="export_artifact",
+            entity_id=artifact.id,
+            timezone=timezone,
+            detail=f"task_id={task_id}",
+        )
         session.commit()
         background_tasks.add_task(builder.build, artifact.id)
         return _artifact_payload(artifact)
@@ -221,7 +231,15 @@ def create_exports_router(database: Database, storage_root: Path, timezone: str)
         path = storage_root / artifact.storage_key
         if not path.is_file():
             raise HTTPException(status_code=404, detail="导出包文件不存在")
+        record_audit(
+            session,
+            action="export.downloaded",
+            entity_type="export_artifact",
+            entity_id=artifact.id,
+            timezone=timezone,
+            detail=f"task_id={artifact.task_id}",
+        )
+        session.commit()
         return FileResponse(path, media_type="application/zip", filename=path.name)
 
     return router
-

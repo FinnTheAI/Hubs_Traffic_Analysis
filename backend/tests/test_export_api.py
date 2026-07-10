@@ -25,7 +25,7 @@ def map_png(with_traffic: bool) -> bytes:
     return output.getvalue()
 
 
-def test_completed_daily_task_exports_images_and_machine_readable_manifests(tmp_path):
+def test_running_daily_task_exports_current_images_and_full_manifest(tmp_path):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
@@ -68,7 +68,7 @@ def test_completed_daily_task_exports_images_and_machine_readable_manifests(tmp_
             sleep=lambda _: None,
         )
         worker.run_once(
-            now=datetime.combine(capture_date, time(23, 45), tzinfo=zone),
+            now=datetime.combine(capture_date, time(0, 0), tzinfo=zone),
             limit=1000,
         )
 
@@ -93,5 +93,7 @@ def test_completed_daily_task_exports_images_and_machine_readable_manifests(tmp_
 
     assert len(manifest_rows) == 96
     assert task_payload["expected_count"] == 96
+    assert task_payload["status"] == "running"
+    assert task_payload["item_counts"] == {"success": 1, "pending": 95}
     assert any(name.endswith(".png") for name in names)
     assert all("web-secret-key" not in name for name in names)

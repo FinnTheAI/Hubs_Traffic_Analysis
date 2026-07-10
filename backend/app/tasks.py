@@ -7,9 +7,10 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record_audit
 from app.database import Database
 from app.models import CaptureItem, CaptureTask, Hub, TaskHubSnapshot
 
@@ -160,6 +161,14 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                     for slot in range(96)
                 )
             created_tasks.append(task)
+            record_audit(
+                session,
+                action="task.created",
+                entity_type="capture_task",
+                entity_id=task.id,
+                timezone=timezone,
+                detail=f"date={capture_date.isoformat()}, hubs={len(hub_ids)}",
+            )
         session.commit()
         return [_task_payload(task) for task in created_tasks]
 
@@ -184,6 +193,33 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         ]
         payload["item_counts"] = dict(Counter(item.status for item in task.items))
         return payload
+
+    @router.post("/{task_id}/cancel")
+    def cancel_task(task_id: int, session: SessionDependency) -> dict:
+        task = session.get(CaptureTask, task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="采集任务不存在")
+        if task.status not in {"scheduled"}:
+            raise HTTPException(status_code=409, detail="只有尚未开始的任务可以取消")
+        session.execute(
+            update(CaptureItem)
+            .where(
+                CaptureItem.task_id == task_id,
+                CaptureItem.status.in_(("pending", "retrying")),
+            )
+            .values(status="cancelled", next_attempt_at=None, lease_until=None)
+        )
+        task.status = "cancelled"
+        task.finished_at = datetime.now(zone)
+        record_audit(
+            session,
+            action="task.cancelled",
+            entity_type="capture_task",
+            entity_id=task.id,
+            timezone=timezone,
+        )
+        session.commit()
+        return _task_payload(task)
 
     @router.get("/{task_id}/items")
     def list_items(
