@@ -31,6 +31,22 @@ IMAGE_SIZES = {
     "16:9": (1024, 576),
 }
 
+# Frozen from the confirmed ranges used by completed capture task #3 on
+# 2026-07-11. Fresh installations start with these rectangles, but must still
+# generate and confirm calibration previews with their own AMap credentials.
+DEFAULT_AREA_BOUNDS = [
+    Bounds(113.25984801194272, 22.979495999999976, 113.27897498805726, 22.997103999999997),
+    Bounds(121.31359399999997, 31.186273907103782, 121.33199100000002, 31.202011017528143),
+    Bounds(118.79171600000006, 31.963257409407213, 118.80588399999999, 31.975276580242042),
+    Bounds(113.77333179798961, 34.754583999999994, 113.78539920201041, 34.764498),
+    Bounds(116.37337500000001, 39.859372646974116, 116.385853, 39.8689503383457),
+    Bounds(114.41894923215762, 30.601928, 114.43106176784238, 30.612352999999995),
+    Bounds(116.60413060611154, 40.042990990991, 116.62766939388854, 40.06100900900903),
+    Bounds(114.199635, 30.756120581066575, 114.22605299999998, 30.778820259727393),
+    Bounds(116.31517998486453, 39.88926199999998, 116.32705901513549, 39.898376),
+    Bounds(113.32077439827293, 23.147103999999995, 113.3307356017271, 23.156262999999978),
+]
+
 # AMap's static-map traffic overlay can return a valid image without drawing
 # traffic lines at zoom 17. Zoom 16 is the highest level verified to render the
 # overlay consistently around all ten configured transport hubs.
@@ -49,7 +65,7 @@ def seed_hubs(database: Database) -> None:
     with database.session_factory() as session:
         if session.scalar(select(Hub.id).limit(1)) is not None:
             return
-        session.add_all(
+        hubs = [
             Hub(
                 name=name,
                 city=city,
@@ -59,7 +75,30 @@ def seed_hubs(database: Database) -> None:
                 sort_order=index,
             )
             for index, (name, city, kind, longitude, latitude) in enumerate(SEED_HUBS, 1)
-        )
+        ]
+        for hub, bounds in zip(hubs, DEFAULT_AREA_BOUNDS, strict=True):
+            view = map_view_for_bounds(
+                bounds,
+                width=IMAGE_SIZES["1:1"][0],
+                height=IMAGE_SIZES["1:1"][1],
+                max_zoom=TRAFFIC_SAFE_MAX_ZOOM,
+            )
+            hub.area = AreaProfile(
+                **asdict(bounds),
+                center_lng=view.center_lng,
+                center_lat=view.center_lat,
+                zoom=view.zoom,
+                actual_west=view.actual_bounds.west,
+                actual_south=view.actual_bounds.south,
+                actual_east=view.actual_bounds.east,
+                actual_north=view.actual_bounds.north,
+                aspect_ratio="1:1",
+                image_width=1024,
+                image_height=1024,
+                calibration_status="pending",
+                version=1,
+            )
+        session.add_all(hubs)
         session.commit()
 
 

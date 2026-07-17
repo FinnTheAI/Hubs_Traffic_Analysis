@@ -39,6 +39,9 @@ def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
         "北京西站",
         "广州东站",
     ]
+    assert all(hub["area"] is not None for hub in hubs_response.json())
+    assert hubs_response.json()[-1]["area"]["west"] == 113.32077439827293
+    assert hubs_response.json()[-1]["area"]["calibration_status"] == "pending"
     assert area_response.status_code == 200
     saved_area = area_response.json()
     assert saved_area["calibration_status"] == "pending"
@@ -50,7 +53,7 @@ def test_admin_can_list_seeded_hubs_and_save_a_default_rectangle(tmp_path):
     assert saved_area["actual_south"] <= 22.979
     assert saved_area["actual_east"] >= 113.281
     assert saved_area["actual_north"] >= 22.997
-    assert refreshed_hub.json()["area"]["version"] == 1
+    assert refreshed_hub.json()["area"]["version"] == 2
 
 
 def test_small_area_is_capped_at_traffic_safe_zoom(tmp_path):
