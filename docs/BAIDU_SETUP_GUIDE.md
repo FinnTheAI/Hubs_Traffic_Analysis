@@ -46,6 +46,15 @@ Windows 使用已安装的 Microsoft Edge，无需另装浏览器。Docker 会�
 
 ## 5. 采集前检查
 
+首次填写 AK 后，可执行铁路站与机场的真实截图验证（不会回显 AK）：
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe scripts\verify_baidu.py
+```
+
+验证图保存在 `backend/storage/real-check/baidu/`，该目录不会提交到 Git。
+
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe scripts\preflight.py --date 2026-08-06 --provider baidu --expected-items 490

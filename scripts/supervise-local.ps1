@@ -1,5 +1,7 @@
 param([int]$Port = 8010)
 
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+$OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RunDir = Join-Path $ProjectRoot ".run"
@@ -79,6 +81,8 @@ try {
       worker_updated_at = $Health.worker.updated_at
       worker_last_error = $Health.worker.last_cycle_error_type
       disk_free_bytes = $Health.disk_free_bytes
+      amap_configured = $Health.static_maps_configured
+      baidu_configured = $Health.baidu_map_configured
     } | ConvertTo-Json
     $TemporaryStatus = "$StatusPath.tmp"
     Set-Content -LiteralPath $TemporaryStatus -Value $Status -Encoding UTF8

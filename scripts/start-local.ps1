@@ -1,5 +1,7 @@
 param([int]$Port = 8000)
 
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+$OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Backend = Join-Path $ProjectRoot "backend"
@@ -8,6 +10,9 @@ $RunDir = Join-Path $ProjectRoot ".run"
 
 if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot ".env"))) { throw "Missing .env in project root." }
 if (-not (Test-Path -LiteralPath $Python)) { throw "Backend virtual environment is missing; follow README setup first." }
+$RuntimeCheck = Join-Path $Backend "scripts\check_runtime.py"
+& $Python $RuntimeCheck
+if ($LASTEXITCODE -ne 0) { throw "Capture runtime check failed. See the safe report above." }
 New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
 foreach ($ProcessName in @("api", "worker", "keep-awake")) {
   $PidFile = Get-Item -LiteralPath (Join-Path $RunDir "$ProcessName.pid") -ErrorAction SilentlyContinue
@@ -46,3 +51,4 @@ if (-not $Ready) {
   throw "Services failed readiness checks. Inspect .run log files."
 }
 Write-Host "Services started at http://127.0.0.1:$Port (API PID $($Api.Id), Worker PID $($Worker.Id), Keep-awake PID $($KeepAwake.Id))."
+Write-Host "AMap and Baidu tasks share this Worker; closing the browser does not stop capture."

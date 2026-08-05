@@ -1,4 +1,6 @@
 $SkipSupervisor = $args -contains "-SkipSupervisor"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+$OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RunDir = Join-Path $ProjectRoot ".run"
@@ -28,3 +30,5 @@ foreach ($Name in @("api", "worker", "keep-awake")) {
   }
   Remove-Item -LiteralPath $PidFile -Force
 }
+$StatusPath = Join-Path $RunDir "supervisor-status.json"
+if (Test-Path -LiteralPath $StatusPath) { Remove-Item -LiteralPath $StatusPath -Force }
