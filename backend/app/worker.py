@@ -9,6 +9,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import selectinload
 
 from app.amap import AmapStaticMapClient, AmapStaticMapError, StaticMapRequest
+from app.baidu import BaiduMapCaptureClient, BaiduMapCaptureError
 from app.calibration import changed_pixel_ratio
 from app.database import Database
 from app.models import CaptureItem, CaptureTask, TaskHubSnapshot
@@ -25,30 +26,37 @@ class CaptureWorker:
         *,
         database: Database,
         amap_client: AmapStaticMapClient,
+        baidu_client: BaiduMapCaptureClient | None = None,
         storage_root: Path,
         timezone: str,
         max_qps: int,
+        baidu_max_qps: int = 1,
         sleep: Callable[[float], None] = time_module.sleep,
         monotonic: Callable[[], float] = time_module.monotonic,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._database = database
         self._amap_client = amap_client
+        self._baidu_client = baidu_client
         self._storage_root = storage_root
         self._zone = ZoneInfo(timezone)
-        self._minimum_interval = 1.0 / max_qps
+        self._minimum_intervals = {
+            "amap": 1.0 / max_qps,
+            "baidu": 1.0 / baidu_max_qps,
+        }
         self._sleep = sleep
         self._monotonic = monotonic
-        self._last_request_at: float | None = None
+        self._last_request_at: dict[str, float] = {}
         self._clock = clock or (lambda: datetime.now(self._zone))
 
-    def _rate_limit(self) -> None:
+    def _rate_limit(self, provider: str) -> None:
         now = self._monotonic()
-        if self._last_request_at is not None:
-            remaining = self._minimum_interval - (now - self._last_request_at)
+        last_request_at = self._last_request_at.get(provider)
+        if last_request_at is not None:
+            remaining = self._minimum_intervals[provider] - (now - last_request_at)
             if remaining > 0:
                 self._sleep(remaining)
-        self._last_request_at = self._monotonic()
+        self._last_request_at[provider] = self._monotonic()
 
     def run_once(self, *, now: datetime | None = None, limit: int = 10) -> int:
         current = now or self._clock()
@@ -177,24 +185,35 @@ class CaptureWorker:
                 return
 
             try:
-                self._rate_limit()
-                image = self._amap_client.download(
-                    StaticMapRequest(
-                        center_lng=snapshot.center_lng,
-                        center_lat=snapshot.center_lat,
-                        zoom=snapshot.zoom,
-                        width=snapshot.image_width,
-                        height=snapshot.image_height,
-                        traffic=True,
-                    )
+                self._rate_limit(item.task.provider)
+                request = StaticMapRequest(
+                    center_lng=snapshot.center_lng,
+                    center_lat=snapshot.center_lat,
+                    zoom=snapshot.zoom,
+                    width=snapshot.image_width,
+                    height=snapshot.image_height,
+                    traffic=True,
+                    west=snapshot.west,
+                    south=snapshot.south,
+                    east=snapshot.east,
+                    north=snapshot.north,
                 )
+                if item.task.provider == "baidu":
+                    if self._baidu_client is None:
+                        raise BaiduMapCaptureError("百度截图客户端尚未配置。")
+                    image = self._baidu_client.download(request)
+                else:
+                    image = self._amap_client.download(request)
                 captured_at = self._clock()
                 filename = (
                     f"{_safe_filename(snapshot.hub_name)}_"
                     f"{scheduled_at:%Y-%m-%d_%H-%M}_实际{captured_at:%H-%M-%S}.png"
                 )
+                storage_root = Path("captures")
+                if item.task.provider == "baidu":
+                    storage_root /= "baidu"
                 storage_key = (
-                    Path("captures")
+                    storage_root
                     / f"task-{item.task_id}"
                     / _safe_filename(snapshot.hub_name)
                     / filename
@@ -205,9 +224,11 @@ class CaptureWorker:
                 temporary_path.write_bytes(image.content)
                 temporary_path.replace(output_path)
 
-                validation_status = "review_required"
+                validation_status = (
+                    "verified" if item.task.provider == "baidu" else "review_required"
+                )
                 baseline_path = self._storage_root / snapshot.calibration_base_key
-                if baseline_path.is_file():
+                if item.task.provider == "amap" and baseline_path.is_file():
                     ratio = changed_pixel_ratio(baseline_path.read_bytes(), image.content)
                     if ratio > 0.00001:
                         validation_status = "verified"
@@ -217,14 +238,16 @@ class CaptureWorker:
                 item.storage_key = storage_key.as_posix()
                 item.content_type = image.content_type
                 item.http_status = 200
-                item.provider_code = "OK"
+                item.provider_code = (
+                    "BAIDU_JSAPI" if item.task.provider == "baidu" else "OK"
+                )
                 item.validation_status = validation_status
                 item.file_size = len(image.content)
                 item.sha256 = image.sha256
                 item.error_summary = None
                 item.next_attempt_at = None
                 item.lease_until = None
-            except AmapStaticMapError as exc:
+            except (AmapStaticMapError, BaiduMapCaptureError) as exc:
                 self._record_failure(item, current, deadline, str(exc))
             except OSError:
                 self._record_failure(item, current, deadline, "本地存储暂时失败")

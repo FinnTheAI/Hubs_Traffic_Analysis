@@ -138,6 +138,16 @@ def hub_payload(hub: Hub) -> dict:
         "center_lat": hub.center_lat,
         "active": hub.active,
         "area": area_payload(hub.area),
+        "provider_calibrations": {
+            calibration.provider: {
+                "provider": calibration.provider,
+                "area_version": calibration.area_version,
+                "status": calibration.status,
+                "calibrated_at": calibration.calibrated_at,
+                "changed_pixel_ratio": calibration.changed_pixel_ratio,
+            }
+            for calibration in hub.provider_calibrations
+        },
     }
 
 
@@ -153,14 +163,18 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
     @router.get("")
     def list_hubs(session: SessionDependency) -> list[dict]:
         hubs = session.scalars(
-            select(Hub).options(selectinload(Hub.area)).order_by(Hub.sort_order)
+            select(Hub)
+            .options(selectinload(Hub.area), selectinload(Hub.provider_calibrations))
+            .order_by(Hub.sort_order)
         ).all()
         return [hub_payload(hub) for hub in hubs]
 
     @router.get("/{hub_id}")
     def get_hub(hub_id: int, session: SessionDependency) -> dict:
         hub = session.scalar(
-            select(Hub).where(Hub.id == hub_id).options(selectinload(Hub.area))
+            select(Hub)
+            .where(Hub.id == hub_id)
+            .options(selectinload(Hub.area), selectinload(Hub.provider_calibrations))
         )
         if hub is None:
             raise HTTPException(status_code=404, detail="枢纽不存在")
@@ -169,7 +183,9 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
     @router.put("/{hub_id}/area")
     def save_area(hub_id: int, area_input: AreaInput, session: SessionDependency) -> dict:
         hub = session.scalar(
-            select(Hub).where(Hub.id == hub_id).options(selectinload(Hub.area))
+            select(Hub)
+            .where(Hub.id == hub_id)
+            .options(selectinload(Hub.area), selectinload(Hub.provider_calibrations))
         )
         if hub is None:
             raise HTTPException(status_code=404, detail="枢纽不存在")
@@ -217,6 +233,7 @@ def create_hubs_router(database: Database, timezone: str) -> APIRouter:
             for key, value in values.items():
                 setattr(hub.area, key, value)
             hub.area.version += 1
+        hub.provider_calibrations.clear()
         record_audit(
             session,
             action="area.saved",

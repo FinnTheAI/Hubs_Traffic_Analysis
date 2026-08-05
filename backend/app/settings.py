@@ -17,6 +17,17 @@ class Settings(BaseSettings):
     amap_js_security_code: str = Field(default="", validation_alias="AMAP_JS_SECURITY_CODE")
     amap_js_service_host: str = Field(default="", validation_alias="AMAP_JS_SERVICE_HOST")
 
+    baidu_browser_ak: str = Field(default="", validation_alias="BAIDU_BROWSER_AK")
+    baidu_capture_origin: str = Field(
+        default="http://127.0.0.1:8010", validation_alias="BAIDU_CAPTURE_ORIGIN"
+    )
+    baidu_browser_channel: str = Field(
+        default="msedge", validation_alias="BAIDU_BROWSER_CHANNEL"
+    )
+    baidu_capture_timeout_seconds: int = Field(
+        default=30, ge=10, le=120, validation_alias="BAIDU_CAPTURE_TIMEOUT_SECONDS"
+    )
+
     admin_username: str = Field(default="admin", validation_alias="APP_ADMIN_USERNAME")
     admin_password: str = Field(
         default="change-this-before-production", validation_alias="APP_ADMIN_PASSWORD"
@@ -32,6 +43,7 @@ class Settings(BaseSettings):
     storage_root: Path = Field(default=Path("./storage"), validation_alias="APP_STORAGE_ROOT")
     timezone: str = Field(default="Asia/Hong_Kong", validation_alias="APP_TIMEZONE")
     amap_max_qps: int = Field(default=3, ge=1, le=3, validation_alias="APP_AMAP_MAX_QPS")
+    baidu_max_qps: int = Field(default=1, ge=1, le=3, validation_alias="APP_BAIDU_MAX_QPS")
 
     @staticmethod
     def configured(value: str) -> bool:

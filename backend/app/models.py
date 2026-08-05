@@ -34,6 +34,9 @@ class Hub(Base):
     area: Mapped[AreaProfile | None] = relationship(
         back_populates="hub", cascade="all, delete-orphan", uselist=False
     )
+    provider_calibrations: Mapped[list[ProviderCalibration]] = relationship(
+        back_populates="hub", cascade="all, delete-orphan"
+    )
 
 
 class AreaProfile(Base):
@@ -66,12 +69,37 @@ class AreaProfile(Base):
     hub: Mapped[Hub] = relationship(back_populates="area")
 
 
+class ProviderCalibration(Base):
+    __tablename__ = "provider_calibrations"
+    __table_args__ = (UniqueConstraint("hub_id", "provider"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hub_id: Mapped[int] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"))
+    provider: Mapped[str] = mapped_column(String(20))
+    area_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    calibrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    base_key: Mapped[str | None] = mapped_column(String(300))
+    traffic_key: Mapped[str | None] = mapped_column(String(300))
+    changed_pixel_ratio: Mapped[float | None] = mapped_column(Float)
+    center_lng: Mapped[float | None] = mapped_column(Float)
+    center_lat: Mapped[float | None] = mapped_column(Float)
+    zoom: Mapped[int | None] = mapped_column(Integer)
+    actual_west: Mapped[float | None] = mapped_column(Float)
+    actual_south: Mapped[float | None] = mapped_column(Float)
+    actual_east: Mapped[float | None] = mapped_column(Float)
+    actual_north: Mapped[float | None] = mapped_column(Float)
+
+    hub: Mapped[Hub] = relationship(back_populates="provider_calibrations")
+
+
 class CaptureTask(Base):
     __tablename__ = "capture_tasks"
     __table_args__ = (
         Index(
             "uq_capture_tasks_active_date",
             "capture_date",
+            "provider",
             unique=True,
             sqlite_where=text(
                 "status IN ('awaiting_confirmation', 'scheduled', 'running')"
@@ -80,6 +108,7 @@ class CaptureTask(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), default="amap")
     capture_date: Mapped[date] = mapped_column(Date)
     timezone: Mapped[str] = mapped_column(String(60))
     interval_minutes: Mapped[int] = mapped_column(Integer, default=15)

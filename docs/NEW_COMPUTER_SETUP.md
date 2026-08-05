@@ -50,9 +50,11 @@ Copy-Item .env.example .env
 notepad .env
 ```
 
-填写自己的高德 Web 服务 Key、JS API Key、安全密钥，以及新的管理密码和会话密钥。`.env` 绝对不要上传 GitHub或通过公开聊天发送。
+填写自己的高德 Web 服务 Key、JS API Key、安全密钥；如需百度平台，再填写百度浏览器端 AK。还要设置新的管理密码和会话密钥。`.env` 绝对不要上传 GitHub 或通过公开聊天发送。
 
 新电脑或访问地址变化后，还要在高德控制台检查 Key 的服务平台、IP/域名白名单和安全密钥设置，具体见 [高德 Key 设置指南](AMAP_SETUP_GUIDE.md)。
+
+百度端请按 [百度地图接入与使用指南](BAIDU_SETUP_GUIDE.md) 创建浏览器端 AK 并配置 Referer 白名单。Windows 默认使用系统自带 Microsoft Edge 做定时截图；上述后端安装命令会同时安装 Playwright 驱动。
 
 ## 五、首次启动与校准
 

@@ -5,6 +5,7 @@ services:
     environment:
       APP_DATABASE_URL: sqlite:////app/backend/data/traffic.db
       APP_STORAGE_ROOT: /app/backend/storage
+      BAIDU_BROWSER_CHANNEL: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -23,6 +24,7 @@ services:
     environment:
       APP_DATABASE_URL: sqlite:////app/backend/data/traffic.db
       APP_STORAGE_ROOT: /app/backend/storage
+      BAIDU_BROWSER_CHANNEL: ""
     command: ["python", "scripts/run_worker.py"]
     volumes:
       - ./backend/data:/app/backend/data

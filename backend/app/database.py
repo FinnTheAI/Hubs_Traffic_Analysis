@@ -152,6 +152,67 @@ class Database:
                 )
             )
         self._record_schema_version(4)
+        self._migrate_capture_provider()
+
+    def _migrate_capture_provider(self) -> None:
+        with self.engine.connect() as connection:
+            inspector = inspect(connection)
+            if "capture_tasks" not in inspector.get_table_names():
+                self._record_schema_version(5)
+                return
+            existing = {column["name"] for column in inspector.get_columns("capture_tasks")}
+        if "provider" not in existing:
+            self._backup_sqlite(5)
+            with self.engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE capture_tasks ADD COLUMN provider "
+                        "VARCHAR(20) NOT NULL DEFAULT 'amap'"
+                    )
+                )
+        with self.engine.begin() as connection:
+            connection.execute(text("DROP INDEX IF EXISTS uq_capture_tasks_active_date"))
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_capture_tasks_active_date "
+                    "ON capture_tasks(capture_date, provider) WHERE status IN "
+                    "('awaiting_confirmation', 'scheduled', 'running')"
+                )
+            )
+        self._record_schema_version(5)
+        self._migrate_provider_calibration_view()
+
+    def _migrate_provider_calibration_view(self) -> None:
+        required = {
+            "center_lng": "FLOAT",
+            "center_lat": "FLOAT",
+            "zoom": "INTEGER",
+            "actual_west": "FLOAT",
+            "actual_south": "FLOAT",
+            "actual_east": "FLOAT",
+            "actual_north": "FLOAT",
+        }
+        with self.engine.connect() as connection:
+            inspector = inspect(connection)
+            if "provider_calibrations" not in inspector.get_table_names():
+                self._record_schema_version(6)
+                return
+            existing = {
+                column["name"]
+                for column in inspector.get_columns("provider_calibrations")
+            }
+        missing = {name: sql_type for name, sql_type in required.items() if name not in existing}
+        if missing:
+            self._backup_sqlite(6)
+            with self.engine.begin() as connection:
+                for name, sql_type in missing.items():
+                    connection.execute(
+                        text(
+                            f"ALTER TABLE provider_calibrations "
+                            f"ADD COLUMN {name} {sql_type}"
+                        )
+                    )
+        self._record_schema_version(6)
 
     def _record_schema_version(self, version: int) -> None:
         with self.engine.begin() as connection:

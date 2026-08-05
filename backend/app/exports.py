@@ -117,7 +117,11 @@ class ExportBuilder:
                 session.commit()
 
     def _build_archive(self, task: CaptureTask, artifact: ExportArtifact) -> None:
-        root_name = f"{task.capture_date.isoformat()}_枢纽路况"
+        root_name = (
+            f"{task.capture_date.isoformat()}_百度_枢纽路况"
+            if task.provider == "baidu"
+            else f"{task.capture_date.isoformat()}_枢纽路况"
+        )
         hub_names = {snapshot.hub_id: snapshot.hub_name for snapshot in task.snapshots}
         image_sizes = {
             snapshot.hub_id: (snapshot.image_width, snapshot.image_height)
@@ -135,6 +139,7 @@ class ExportBuilder:
         fieldnames = list(rows[0]) if rows else ["item_id"]
         task_payload = {
             "id": task.id,
+            "provider": task.provider,
             "capture_date": task.capture_date.isoformat(),
             "timezone": task.timezone,
             "interval_minutes": task.interval_minutes,

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { api } from "./api";
-import type { CaptureItem, CaptureTask, ExportArtifact, Hub, TaskDetail } from "./types";
+import type { CaptureItem, CaptureTask, ExportArtifact, Hub, Provider, TaskDetail } from "./types";
 
 const statusLabels: Record<string, string> = {
   awaiting_confirmation: "待确认范围", scheduled: "待采集", running: "采集中", completed: "已完成", cancelled: "已取消",
@@ -15,9 +15,14 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
   const [dates, setDates] = useState<string[]>([]);
   const [startTime, setStartTime] = useState("00:00");
   const [endTime, setEndTime] = useState("23:45");
+  const [provider, setProvider] = useState<Provider>("amap");
   const calibratedIds = useMemo(
-    () => hubs.filter((hub) => hub.area?.calibration_status === "calibrated").map((hub) => hub.id),
-    [hubs]
+    () => hubs.filter((hub) => provider === "amap"
+      ? hub.area?.calibration_status === "calibrated"
+      : hub.provider_calibrations.baidu?.status === "calibrated"
+        && hub.provider_calibrations.baidu.area_version === hub.area?.version
+    ).map((hub) => hub.id),
+    [hubs, provider]
   );
   const [selectedHubIds, setSelectedHubIds] = useState<number[]>([]);
   const [selectedTask, setSelectedTask] = useState<TaskDetail | null>(null);
@@ -61,7 +66,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
   const createTasks = async () => {
     setBusy(true); setMessage("");
     try {
-      await api.createTasks(dates, selectedHubIds, startTime, endTime);
+      await api.createTasks(dates, selectedHubIds, startTime, endTime, provider);
       setDates([]); await onTasksChanged();
       setMessage("典型日任务已创建；关闭浏览器后，后台采集仍会继续。");
     } catch (error) { setMessage((error as Error).message); }
@@ -128,6 +133,10 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
         <h2>典型日采集任务</h2><p>每个日期独立生成日任务和 ZIP 归档，页面每 15 秒自动刷新。</p>
       </div></header>
       <div className="planner-card">
+        <div className="provider-selector"><strong>采集平台</strong>
+          <label><input type="radio" name="provider" checked={provider === "amap"} onChange={() => { setProvider("amap"); setSelectedHubIds([]); }} />高德</label>
+          <label><input type="radio" name="provider" checked={provider === "baidu"} onChange={() => { setProvider("baidu"); setSelectedHubIds([]); }} />百度</label>
+        </div>
         <div className="date-builder">
           <input aria-label="采集日期" type="date" min={new Date().toISOString().slice(0, 10)} value={candidateDate} onChange={(event) => setCandidateDate(event.target.value)} />
           <button className="secondary" onClick={() => {
@@ -146,7 +155,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
         <div className="hub-checklist">
           <label className="select-all"><input type="checkbox" checked={calibratedIds.length > 0 && selectedHubIds.length === calibratedIds.length} onChange={(event) => setSelectedHubIds(event.target.checked ? calibratedIds : [])} />选择全部已校准枢纽</label>
           {hubs.map((hub) => {
-            const calibrated = hub.area?.calibration_status === "calibrated";
+            const calibrated = calibratedIds.includes(hub.id);
             return <label key={hub.id} className={!calibrated ? "disabled" : ""}>
               <input type="checkbox" disabled={!calibrated} checked={selectedHubIds.includes(hub.id)} onChange={(event) => setSelectedHubIds(event.target.checked ? [...selectedHubIds, hub.id] : selectedHubIds.filter((id) => id !== hub.id))} />
               {hub.name} {!calibrated && <small>待校准</small>}
@@ -159,7 +168,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
       </div>
       <div className="task-list">
         {tasks.map((task) => <article key={task.id}>
-          <div><strong>{task.capture_date}</strong><span>{task.start_time}–{task.end_time} · {task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
+          <div><strong>{task.capture_date} · {task.provider === "baidu" ? "百度" : "高德"}</strong><span>{task.start_time}–{task.end_time} · {task.expected_count} 张 · {task.interval_minutes}分钟</span></div>
           <span className={`status-pill ${task.status}`}>{statusLabels[task.status] ?? task.status}</span>
           <button className="secondary" onClick={() => void openTask(task.id)}>查看详情</button>
           {(["awaiting_confirmation", "scheduled"].includes(task.status)) && <button className="danger" onClick={async () => { await api.cancelTask(task.id); await onTasksChanged(); }}>取消任务</button>}
@@ -168,7 +177,7 @@ export default function TaskPanel({ hubs, tasks, onTasksChanged }: {
         {tasks.length === 0 && <div className="empty-state">还没有采集任务</div>}
       </div>
       {selectedTask && <section className="task-detail">
-        <div className="detail-heading"><div><span className="eyebrow">任务 #{selectedTask.id}</span><h3>{selectedTask.capture_date} 采集结果</h3></div>
+        <div className="detail-heading"><div><span className="eyebrow">任务 #{selectedTask.id} · {selectedTask.provider === "baidu" ? "百度" : "高德"}</span><h3>{selectedTask.capture_date} 采集结果</h3></div>
           {(["running", "completed"].includes(selectedTask.status)) && <button disabled={busy} onClick={createExport}>{selectedTask.status === "running" ? "导出当前结果" : "生成 ZIP"}</button>}
         </div>
         <section className="range-confirmation">
