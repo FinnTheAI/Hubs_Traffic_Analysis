@@ -1,11 +1,13 @@
 import type {
   AreaProfile,
+  BaiduMapConfig,
   CaptureItem,
   CaptureTask,
   ConfigStatus,
   ExportArtifact,
   Hub,
   MapConfig,
+  Provider,
   TaskDetail
 } from "./types";
 
@@ -50,6 +52,7 @@ export const api = {
   hubs: () => apiFetch<Hub[]>("/api/hubs"),
   configStatus: () => apiFetch<ConfigStatus>("/api/config/status"),
   mapConfig: () => apiFetch<MapConfig>("/api/config/map"),
+  baiduMapConfig: () => apiFetch<BaiduMapConfig>("/api/config/baidu-map"),
   tasks: () => apiFetch<CaptureTask[]>("/api/tasks"),
   task: (taskId: number) => apiFetch<TaskDetail>(`/api/tasks/${taskId}`),
   taskItems: (taskId: number) => apiFetch<CaptureItem[]>(`/api/tasks/${taskId}/items?limit=2000`),
@@ -74,10 +77,17 @@ export const api = {
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/calibration`, { method: "POST" }),
   confirmCalibration: (hubId: number) =>
     apiFetch<AreaProfile>(`/api/hubs/${hubId}/calibration/confirm`, { method: "POST" }),
-  createTasks: (dates: string[], hubIds: number[], startTime: string, endTime: string) =>
+  calibrateBaidu: (hubId: number) =>
+    apiFetch<unknown>(`/api/baidu/hubs/${hubId}/calibration`, { method: "POST" }),
+  confirmBaiduCalibration: (hubId: number) =>
+    apiFetch<unknown>(`/api/baidu/hubs/${hubId}/calibration/confirm`, { method: "POST" }),
+  createTasks: (
+    dates: string[], hubIds: number[], startTime: string, endTime: string,
+    provider: Provider = "amap"
+  ) =>
     apiFetch<CaptureTask[]>("/api/tasks", {
       method: "POST",
-      body: JSON.stringify({ dates, hub_ids: hubIds, start_time: startTime, end_time: endTime })
+      body: JSON.stringify({ provider, dates, hub_ids: hubIds, start_time: startTime, end_time: endTime })
     }),
   createExport: (taskId: number) =>
     apiFetch<ExportArtifact>(`/api/tasks/${taskId}/exports`, { method: "POST" }),

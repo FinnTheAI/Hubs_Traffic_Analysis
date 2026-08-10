@@ -92,7 +92,7 @@ def test_scheduled_task_can_be_cancelled(tmp_path):
         )
         # Calibration confirmation is the public prerequisite for scheduling.
         with client.app.state.database.session_factory() as session:
-            area = session.query(AreaProfile).one()
+            area = session.query(AreaProfile).filter_by(hub_id=hub["id"]).one()
             area.calibration_status = "calibrated"
             session.commit()
         task = client.post(
@@ -123,7 +123,9 @@ def test_only_cancelled_task_can_be_deleted(tmp_path):
             json={"west": 113.25, "south": 22.98, "east": 113.27, "north": 23.0},
         )
         with client.app.state.database.session_factory() as session:
-            session.query(AreaProfile).one().calibration_status = "calibrated"
+            session.query(AreaProfile).filter_by(hub_id=hub["id"]).one().calibration_status = (
+                "calibrated"
+            )
             session.commit()
         task = client.post(
             "/api/tasks", json={"dates": ["2099-02-01"], "hub_ids": [hub["id"]]}
@@ -155,7 +157,9 @@ def test_duplicate_active_task_for_same_date_is_rejected(tmp_path):
             json={"west": 113.25, "south": 22.98, "east": 113.27, "north": 23.0},
         )
         with client.app.state.database.session_factory() as session:
-            session.query(AreaProfile).one().calibration_status = "calibrated"
+            session.query(AreaProfile).filter_by(hub_id=hub["id"]).one().calibration_status = (
+                "calibrated"
+            )
             session.commit()
         payload = {
             "dates": ["2099-02-02"],

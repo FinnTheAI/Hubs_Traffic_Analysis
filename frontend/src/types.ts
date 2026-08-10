@@ -29,6 +29,17 @@ export type Hub = {
   center_lat: number;
   active: boolean;
   area: AreaProfile | null;
+  provider_calibrations: Record<string, ProviderCalibration>;
+};
+
+export type Provider = "amap" | "baidu";
+
+export type ProviderCalibration = {
+  provider: Provider;
+  area_version: number;
+  status: "pending" | "review_required" | "calibrated";
+  calibrated_at: string | null;
+  changed_pixel_ratio: number | null;
 };
 
 export type ConfigStatus = {
@@ -38,10 +49,14 @@ export type ConfigStatus = {
   js_service_host_configured: boolean;
   ready_for_static_maps: boolean;
   ready_for_live_map: boolean;
+  baidu_browser_ak_configured: boolean;
+  ready_for_baidu_live_map: boolean;
+  ready_for_baidu_capture: boolean;
 };
 
 export type CaptureTask = {
   id: number;
+  provider: Provider;
   capture_date: string;
   timezone: string;
   interval_minutes: number;
@@ -93,4 +108,9 @@ export type MapConfig = {
   key: string;
   version: "2.0";
   service_host: string;
+};
+
+export type BaiduMapConfig = {
+  key: string;
+  version: "4.0";
 };

@@ -10,6 +10,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY backend/ /app/backend/
 RUN pip install --no-cache-dir /app/backend
+RUN python -m playwright install --with-deps chromium
 COPY --from=frontend-build /app/frontend/dist /app/frontend/dist
 WORKDIR /app/backend
 EXPOSE 8000

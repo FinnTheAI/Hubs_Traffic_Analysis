@@ -14,6 +14,8 @@ from app import models  # noqa: F401
 from app.amap import AmapStaticMapClient
 from app.audit import create_audit_router
 from app.auth import create_auth_dependency, create_auth_router
+from app.baidu import BaiduMapCaptureClient
+from app.baidu_calibration import create_baidu_calibration_router
 from app.calibration import create_calibration_router
 from app.database import Database
 from app.exports import create_exports_router
@@ -26,6 +28,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     static_map_client: AmapStaticMapClient | None = None,
+    baidu_capture_client: BaiduMapCaptureClient | None = None,
     amap_proxy_client: httpx.Client | None = None,
 ) -> FastAPI:
     app_settings = settings or Settings()
@@ -53,6 +56,13 @@ def create_app(
         key=app_settings.amap_web_service_key
     )
     app.state.static_map_client = amap_client
+    baidu_client = baidu_capture_client or BaiduMapCaptureClient(
+        browser_ak=app_settings.baidu_browser_ak,
+        capture_origin=app_settings.baidu_capture_origin,
+        browser_channel=app_settings.baidu_browser_channel,
+        timeout_seconds=app_settings.baidu_capture_timeout_seconds,
+    )
+    app.state.baidu_capture_client = baidu_client
     proxy_client = amap_proxy_client or httpx.Client(timeout=20.0)
     app.state.amap_proxy_client = proxy_client
     app.include_router(
@@ -60,6 +70,15 @@ def create_app(
             database,
             app_settings.storage_root,
             amap_client,
+            app_settings.timezone,
+        ),
+        dependencies=protected,
+    )
+    app.include_router(
+        create_baidu_calibration_router(
+            database,
+            app_settings.storage_root,
+            baidu_client,
             app_settings.timezone,
         ),
         dependencies=protected,
@@ -123,6 +142,7 @@ def create_app(
             ),
             "live_map_configured": Settings.configured(app_settings.amap_js_key)
             and Settings.configured(app_settings.amap_js_security_code),
+            "baidu_map_configured": Settings.configured(app_settings.baidu_browser_ak),
         }
 
     @app.get("/api/config/status", dependencies=protected)
@@ -139,7 +159,22 @@ def create_app(
             ),
             "ready_for_static_maps": web_service_ready,
             "ready_for_live_map": js_key_ready and js_code_ready,
+            "baidu_browser_ak_configured": Settings.configured(
+                app_settings.baidu_browser_ak
+            ),
+            "ready_for_baidu_live_map": Settings.configured(
+                app_settings.baidu_browser_ak
+            ),
+            "ready_for_baidu_capture": Settings.configured(
+                app_settings.baidu_browser_ak
+            ),
         }
+
+    @app.get("/api/config/baidu-map", dependencies=protected)
+    def baidu_map_config() -> dict[str, str]:
+        if not Settings.configured(app_settings.baidu_browser_ak):
+            raise HTTPException(status_code=409, detail="百度浏览器端AK尚未配置")
+        return {"key": app_settings.baidu_browser_ak, "version": "4.0"}
 
     @app.get("/api/config/map", dependencies=protected)
     def map_config() -> dict[str, str]:

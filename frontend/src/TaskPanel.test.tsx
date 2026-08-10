@@ -15,6 +15,7 @@ test("completed task exposes progress, captured images, and export download", as
       if (url === "/api/tasks/7") {
         return Response.json({
           id: 7,
+          provider: "amap",
           capture_date: "2099-03-01",
           timezone: "Asia/Hong_Kong",
           interval_minutes: 15,
@@ -73,6 +74,7 @@ test("completed task exposes progress, captured images, and export download", as
       hubs={[]}
       tasks={[{
         id: 7,
+        provider: "amap",
         capture_date: "2099-03-01",
         timezone: "Asia/Hong_Kong",
         interval_minutes: 15,
@@ -115,6 +117,7 @@ test("cancelled task can be permanently deleted after confirmation", async () =>
       hubs={[]}
       tasks={[{
         id: 9,
+        provider: "amap",
         capture_date: "2099-03-02",
         timezone: "Asia/Hong_Kong",
         interval_minutes: 15,

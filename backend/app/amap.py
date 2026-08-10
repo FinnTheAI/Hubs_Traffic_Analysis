@@ -18,6 +18,10 @@ class StaticMapRequest:
     traffic: bool = True
     width: int = 1024
     height: int = 1024
+    west: float | None = None
+    south: float | None = None
+    east: float | None = None
+    north: float | None = None
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,13 @@ class StaticMapImage:
     width: int
     height: int
     sha256: str
+    center_lng: float | None = None
+    center_lat: float | None = None
+    zoom: int | None = None
+    actual_west: float | None = None
+    actual_south: float | None = None
+    actual_east: float | None = None
+    actual_north: float | None = None
 
 
 class AmapStaticMapClient:

@@ -18,6 +18,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Safe capture-day readiness check")
     parser.add_argument("--date", required=True, type=date.fromisoformat)
     parser.add_argument("--expected-items", type=int)
+    parser.add_argument("--provider", choices=("amap", "baidu"), default="amap")
     args = parser.parse_args()
 
     settings = Settings()
@@ -25,7 +26,10 @@ def main() -> int:
     with database.session_factory() as session:
         tasks = session.scalars(
             select(CaptureTask)
-            .where(CaptureTask.capture_date == args.date)
+            .where(
+                CaptureTask.capture_date == args.date,
+                CaptureTask.provider == args.provider,
+            )
             .options(selectinload(CaptureTask.items), selectinload(CaptureTask.snapshots))
         ).all()
         active_tasks = [
@@ -65,12 +69,17 @@ def main() -> int:
         "hub_snapshots_10": bool(task and len(task.snapshots) == 10),
         "worker_online": worker_age is not None and worker_age <= 15,
         "worker_last_cycle_healthy": worker_error is None,
-        "static_map_key_configured": Settings.configured(settings.amap_web_service_key),
+        "map_provider_configured": Settings.configured(
+            settings.baidu_browser_ak
+            if args.provider == "baidu"
+            else settings.amap_web_service_key
+        ),
         "disk_free_over_5gb": free_bytes >= 5 * 1024**3,
     }
     report = {
         "ok": all(checks.values()),
         "capture_date": args.date.isoformat(),
+        "provider": args.provider,
         "task_id": task.id if task else None,
         "task_status": task.status if task else None,
         "item_counts": dict(counts),

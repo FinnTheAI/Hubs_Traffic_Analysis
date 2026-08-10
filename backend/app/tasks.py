@@ -1,7 +1,7 @@
 from collections import Counter
 from collections.abc import Generator
 from datetime import date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -17,6 +17,7 @@ from app.models import CaptureItem, CaptureTask, Hub, TaskHubSnapshot
 
 
 class TaskCreate(BaseModel):
+    provider: Literal["amap", "baidu"] = "amap"
     dates: list[date] = Field(min_length=1)
     hub_ids: list[int] = Field(min_length=1)
     start_time: time = time(0, 0)
@@ -35,6 +36,7 @@ class TaskCreate(BaseModel):
 def _task_payload(task: CaptureTask) -> dict:
     return {
         "id": task.id,
+        "provider": task.provider,
         "capture_date": task.capture_date.isoformat(),
         "timezone": task.timezone,
         "interval_minutes": task.interval_minutes,
@@ -83,6 +85,7 @@ def _item_payload(item: CaptureItem) -> dict:
         "next_attempt_at": item.next_attempt_at,
         "storage_key": item.storage_key,
         "content_type": item.content_type,
+        "provider_code": item.provider_code,
         "validation_status": item.validation_status,
         "file_size": item.file_size,
         "sha256": item.sha256,
@@ -111,17 +114,28 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         hubs = session.scalars(
             select(Hub)
             .where(Hub.id.in_(hub_ids), Hub.active.is_(True))
-            .options(selectinload(Hub.area))
+            .options(selectinload(Hub.area), selectinload(Hub.provider_calibrations))
         ).all()
         hubs_by_id = {hub.id: hub for hub in hubs}
         if set(hub_ids) != set(hubs_by_id):
             raise HTTPException(status_code=422, detail="包含不存在或已停用的枢纽")
-        uncalibrated = [
-            hubs_by_id[hub_id].name
-            for hub_id in hub_ids
-            if hubs_by_id[hub_id].area is None
-            or hubs_by_id[hub_id].area.calibration_status != "calibrated"
-        ]
+        uncalibrated: list[str] = []
+        for hub_id in hub_ids:
+            hub = hubs_by_id[hub_id]
+            area = hub.area
+            ready = area is not None and area.calibration_status == "calibrated"
+            if task_input.provider == "baidu" and area is not None:
+                calibration = next(
+                    (value for value in hub.provider_calibrations if value.provider == "baidu"),
+                    None,
+                )
+                ready = (
+                    calibration is not None
+                    and calibration.status == "calibrated"
+                    and calibration.area_version == area.version
+                )
+            if not ready:
+                uncalibrated.append(hub.name)
         if uncalibrated:
             raise HTTPException(
                 status_code=409,
@@ -132,6 +146,7 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
             session.scalars(
                 select(CaptureTask.capture_date).where(
                     CaptureTask.capture_date.in_(capture_dates),
+                    CaptureTask.provider == task_input.provider,
                     CaptureTask.status.in_(
                         ("awaiting_confirmation", "scheduled", "running")
                     ),
@@ -150,6 +165,7 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
         for capture_date in capture_dates:
             task = CaptureTask(
                 capture_date=capture_date,
+                provider=task_input.provider,
                 timezone=timezone,
                 interval_minutes=15,
                 start_time=task_input.start_time.strftime("%H:%M"),
@@ -171,6 +187,32 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 hub = hubs_by_id[hub_id]
                 area = hub.area
                 assert area is not None
+                base_key = area.calibration_base_key or ""
+                traffic_key = area.calibration_traffic_key or ""
+                changed_ratio = area.changed_pixel_ratio or 0.0
+                center_lng = area.center_lng
+                center_lat = area.center_lat
+                zoom = area.zoom
+                actual_west = area.actual_west
+                actual_south = area.actual_south
+                actual_east = area.actual_east
+                actual_north = area.actual_north
+                if task_input.provider == "baidu":
+                    calibration = next(
+                        value
+                        for value in hub.provider_calibrations
+                        if value.provider == "baidu"
+                    )
+                    base_key = calibration.base_key or ""
+                    traffic_key = calibration.traffic_key or ""
+                    changed_ratio = calibration.changed_pixel_ratio or 0.0
+                    center_lng = calibration.center_lng or area.center_lng
+                    center_lat = calibration.center_lat or area.center_lat
+                    zoom = calibration.zoom or area.zoom
+                    actual_west = calibration.actual_west or area.actual_west
+                    actual_south = calibration.actual_south or area.actual_south
+                    actual_east = calibration.actual_east or area.actual_east
+                    actual_north = calibration.actual_north or area.actual_north
                 session.add(
                     TaskHubSnapshot(
                         task_id=task.id,
@@ -181,19 +223,19 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                         south=area.south,
                         east=area.east,
                         north=area.north,
-                        center_lng=area.center_lng,
-                        center_lat=area.center_lat,
-                        zoom=area.zoom,
-                        actual_west=area.actual_west,
-                        actual_south=area.actual_south,
-                        actual_east=area.actual_east,
-                        actual_north=area.actual_north,
+                        center_lng=center_lng,
+                        center_lat=center_lat,
+                        zoom=zoom,
+                        actual_west=actual_west,
+                        actual_south=actual_south,
+                        actual_east=actual_east,
+                        actual_north=actual_north,
                         aspect_ratio=area.aspect_ratio,
                         image_width=area.image_width,
                         image_height=area.image_height,
-                        calibration_base_key=area.calibration_base_key or "",
-                        calibration_traffic_key=area.calibration_traffic_key or "",
-                        calibration_changed_pixel_ratio=area.changed_pixel_ratio or 0.0,
+                        calibration_base_key=base_key,
+                        calibration_traffic_key=traffic_key,
+                        calibration_changed_pixel_ratio=changed_ratio,
                         confirmed_at=None,
                     )
                 )
@@ -215,7 +257,10 @@ def create_tasks_router(database: Database, timezone: str, storage_root) -> APIR
                 entity_type="capture_task",
                 entity_id=task.id,
                 timezone=timezone,
-                detail=f"date={capture_date.isoformat()}, hubs={len(hub_ids)}",
+                detail=(
+                    f"date={capture_date.isoformat()}, provider={task_input.provider}, "
+                    f"hubs={len(hub_ids)}"
+                ),
             )
         session.commit()
         return [_task_payload(task) for task in created_tasks]

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "./api";
+import BaiduMapPanel from "./BaiduMapPanel";
 import LoginPage from "./LoginPage";
 import MapPanel from "./MapPanel";
 import SettingsPanel from "./SettingsPanel";
 import TaskPanel from "./TaskPanel";
-import type { CaptureTask, ConfigStatus, Hub } from "./types";
+import type { CaptureTask, ConfigStatus, Hub, Provider } from "./types";
 import "./styles.css";
 
 const emptyConfig: ConfigStatus = {
@@ -14,7 +15,10 @@ const emptyConfig: ConfigStatus = {
   js_security_code_configured: false,
   js_service_host_configured: false,
   ready_for_static_maps: false,
-  ready_for_live_map: false
+  ready_for_live_map: false,
+  baidu_browser_ak_configured: false,
+  ready_for_baidu_live_map: false,
+  ready_for_baidu_capture: false
 };
 
 export default function App() {
@@ -23,6 +27,7 @@ export default function App() {
   const [config, setConfig] = useState<ConfigStatus>(emptyConfig);
   const [selectedHubId, setSelectedHubId] = useState<number | null>(null);
   const [view, setView] = useState<"map" | "tasks" | "settings">("map");
+  const [provider, setProvider] = useState<Provider>("amap");
   const [error, setError] = useState("");
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
 
@@ -87,8 +92,14 @@ export default function App() {
       </aside>
       <main>
         {error && <div className="global-error">{error}</div>}
+        {view === "map" && <div className="provider-switch" role="group" aria-label="地图平台">
+          <button className={provider === "amap" ? "active" : ""} onClick={() => setProvider("amap")}>高德地图</button>
+          <button className={provider === "baidu" ? "active" : ""} onClick={() => setProvider("baidu")}>百度地图</button>
+        </div>}
         {view === "map" && selectedHub && (
-          <MapPanel hub={selectedHub} config={config} onHubUpdated={refreshHubs} />
+          provider === "amap"
+            ? <MapPanel hub={selectedHub} config={config} onHubUpdated={refreshHubs} />
+            : <BaiduMapPanel hub={selectedHub} config={config} onHubUpdated={refreshHubs} />
         )}
         {view === "tasks" && (
           <TaskPanel hubs={hubs} tasks={tasks} onTasksChanged={refreshTasks} />

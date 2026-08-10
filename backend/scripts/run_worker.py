@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from app import models  # noqa: F401
 from app.amap import AmapStaticMapClient
+from app.baidu import BaiduMapCaptureClient
 from app.database import Database
 from app.hubs import seed_hubs
 from app.settings import Settings
@@ -18,12 +19,20 @@ def main() -> int:
     database.create_schema()
     seed_hubs(database)
     client = AmapStaticMapClient(key=settings.amap_web_service_key)
+    baidu_client = BaiduMapCaptureClient(
+        browser_ak=settings.baidu_browser_ak,
+        capture_origin=settings.baidu_capture_origin,
+        browser_channel=settings.baidu_browser_channel,
+        timeout_seconds=settings.baidu_capture_timeout_seconds,
+    )
     worker = CaptureWorker(
         database=database,
         amap_client=client,
+        baidu_client=baidu_client,
         storage_root=settings.storage_root,
         timezone=settings.timezone,
         max_qps=settings.amap_max_qps,
+        baidu_max_qps=settings.baidu_max_qps,
     )
     heartbeat = Path(settings.storage_root) / "worker-heartbeat.json"
     heartbeat.parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +61,7 @@ def main() -> int:
         print("采集Worker已停止。")
     finally:
         client.close()
+        baidu_client.close()
     return 0
 
 
