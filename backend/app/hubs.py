@@ -1,10 +1,11 @@
 from collections.abc import Generator
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.audit import record_audit
@@ -12,17 +13,110 @@ from app.database import Database
 from app.geo import Bounds, constrain_bounds_to_aspect, map_view_for_bounds
 from app.models import AreaProfile, Hub
 
+
+@dataclass(frozen=True)
+class SeedHub:
+    name: str
+    city: str
+    kind: str
+    longitude: float
+    latitude: float
+    bounds: Bounds
+
+
+# The first ten bounds are frozen from completed capture task #3 on 2026-07-11.
+# Panjin Station uses a roughly 2 km square around the AMap POI coordinate
+# verified on 2026-08-14. Fresh installations must still generate and confirm
+# provider calibration previews with their own credentials.
 SEED_HUBS = [
-    ("广州南站", "广州", "铁路站", 113.2690, 22.9880),
-    ("上海虹桥站", "上海", "铁路站", 121.3270, 31.2000),
-    ("南京南站", "南京", "铁路站", 118.7969, 31.9680),
-    ("郑州东站", "郑州", "铁路站", 113.7720, 34.7590),
-    ("北京南站", "北京", "铁路站", 116.3785, 39.8652),
-    ("武汉站", "武汉", "铁路站", 114.4244, 30.6062),
-    ("北京首都T3航站楼", "北京", "机场航站楼", 116.6159, 40.0520),
-    ("武汉天河T3航站楼", "武汉", "机场航站楼", 114.2170, 30.7760),
-    ("北京西站", "北京", "铁路站", 116.3212, 39.8948),
-    ("广州东站", "广州", "铁路站", 113.3240, 23.1500),
+    SeedHub(
+        "广州南站",
+        "广州",
+        "铁路站",
+        113.2690,
+        22.9880,
+        Bounds(113.25984801194272, 22.979495999999976, 113.27897498805726, 22.997103999999997),
+    ),
+    SeedHub(
+        "上海虹桥站",
+        "上海",
+        "铁路站",
+        121.3270,
+        31.2000,
+        Bounds(121.31359399999997, 31.186273907103782, 121.33199100000002, 31.202011017528143),
+    ),
+    SeedHub(
+        "南京南站",
+        "南京",
+        "铁路站",
+        118.7969,
+        31.9680,
+        Bounds(118.79171600000006, 31.963257409407213, 118.80588399999999, 31.975276580242042),
+    ),
+    SeedHub(
+        "郑州东站",
+        "郑州",
+        "铁路站",
+        113.7720,
+        34.7590,
+        Bounds(113.77333179798961, 34.754583999999994, 113.78539920201041, 34.764498),
+    ),
+    SeedHub(
+        "北京南站",
+        "北京",
+        "铁路站",
+        116.3785,
+        39.8652,
+        Bounds(116.37337500000001, 39.859372646974116, 116.385853, 39.8689503383457),
+    ),
+    SeedHub(
+        "武汉站",
+        "武汉",
+        "铁路站",
+        114.4244,
+        30.6062,
+        Bounds(114.41894923215762, 30.601928, 114.43106176784238, 30.612352999999995),
+    ),
+    SeedHub(
+        "北京首都T3航站楼",
+        "北京",
+        "机场航站楼",
+        116.6159,
+        40.0520,
+        Bounds(116.60413060611154, 40.042990990991, 116.62766939388854, 40.06100900900903),
+    ),
+    SeedHub(
+        "武汉天河T3航站楼",
+        "武汉",
+        "机场航站楼",
+        114.2170,
+        30.7760,
+        Bounds(114.199635, 30.756120581066575, 114.22605299999998, 30.778820259727393),
+    ),
+    SeedHub(
+        "北京西站",
+        "北京",
+        "铁路站",
+        116.3212,
+        39.8948,
+        Bounds(116.31517998486453, 39.88926199999998, 116.32705901513549, 39.898376),
+    ),
+    SeedHub(
+        "广州东站",
+        "广州",
+        "铁路站",
+        113.3240,
+        23.1500,
+        Bounds(113.32077439827293, 23.147103999999995, 113.3307356017271, 23.156262999999978),
+    ),
+    SeedHub(
+        "盘锦站",
+        "盘锦",
+        "铁路站",
+        122.063029,
+        41.197737,
+        Bounds(122.05109031810555, 41.1887538471588, 122.07496768189445, 41.20672015284119),
+    ),
 ]
 
 IMAGE_SIZES = {
@@ -31,25 +125,9 @@ IMAGE_SIZES = {
     "16:9": (1024, 576),
 }
 
-# Frozen from the confirmed ranges used by completed capture task #3 on
-# 2026-07-11. Fresh installations start with these rectangles, but must still
-# generate and confirm calibration previews with their own AMap credentials.
-DEFAULT_AREA_BOUNDS = [
-    Bounds(113.25984801194272, 22.979495999999976, 113.27897498805726, 22.997103999999997),
-    Bounds(121.31359399999997, 31.186273907103782, 121.33199100000002, 31.202011017528143),
-    Bounds(118.79171600000006, 31.963257409407213, 118.80588399999999, 31.975276580242042),
-    Bounds(113.77333179798961, 34.754583999999994, 113.78539920201041, 34.764498),
-    Bounds(116.37337500000001, 39.859372646974116, 116.385853, 39.8689503383457),
-    Bounds(114.41894923215762, 30.601928, 114.43106176784238, 30.612352999999995),
-    Bounds(116.60413060611154, 40.042990990991, 116.62766939388854, 40.06100900900903),
-    Bounds(114.199635, 30.756120581066575, 114.22605299999998, 30.778820259727393),
-    Bounds(116.31517998486453, 39.88926199999998, 116.32705901513549, 39.898376),
-    Bounds(113.32077439827293, 23.147103999999995, 113.3307356017271, 23.156262999999978),
-]
-
 # AMap's static-map traffic overlay can return a valid image without drawing
 # traffic lines at zoom 17. Zoom 16 is the highest level verified to render the
-# overlay consistently around all ten configured transport hubs.
+# overlay consistently around every configured transport hub.
 TRAFFIC_SAFE_MAX_ZOOM = 16
 
 
@@ -63,28 +141,34 @@ class AreaInput(BaseModel):
 
 def seed_hubs(database: Database) -> None:
     with database.session_factory() as session:
-        if session.scalar(select(Hub.id).limit(1)) is not None:
-            return
-        hubs = [
-            Hub(
-                name=name,
-                city=city,
-                kind=kind,
-                center_lng=longitude,
-                center_lat=latitude,
-                sort_order=index,
-            )
-            for index, (name, city, kind, longitude, latitude) in enumerate(SEED_HUBS, 1)
-        ]
-        for hub, bounds in zip(hubs, DEFAULT_AREA_BOUNDS, strict=True):
+        seed_names = [seed.name for seed in SEED_HUBS]
+        existing_hubs = {
+            hub.name: hub
+            for hub in session.scalars(select(Hub).where(Hub.name.in_(seed_names))).all()
+        }
+        added_hubs: list[Hub] = []
+        for index, seed in enumerate(SEED_HUBS, 1):
+            hub = existing_hubs.get(seed.name)
+            if hub is None:
+                hub = Hub(
+                    name=seed.name,
+                    city=seed.city,
+                    kind=seed.kind,
+                    center_lng=seed.longitude,
+                    center_lat=seed.latitude,
+                    sort_order=index,
+                )
+                added_hubs.append(hub)
+            if hub.area is not None:
+                continue
             view = map_view_for_bounds(
-                bounds,
+                seed.bounds,
                 width=IMAGE_SIZES["1:1"][0],
                 height=IMAGE_SIZES["1:1"][1],
                 max_zoom=TRAFFIC_SAFE_MAX_ZOOM,
             )
             hub.area = AreaProfile(
-                **asdict(bounds),
+                **asdict(seed.bounds),
                 center_lng=view.center_lng,
                 center_lat=view.center_lat,
                 zoom=view.zoom,
@@ -98,8 +182,23 @@ def seed_hubs(database: Database) -> None:
                 calibration_status="pending",
                 version=1,
             )
-        session.add_all(hubs)
-        session.commit()
+        session.add_all(added_hubs)
+        try:
+            session.commit()
+        except IntegrityError:
+            # API and Worker start together and may both notice a newly added
+            # seed. Treat the competing insert as success only when the other
+            # process completed every required hub and default area.
+            session.rollback()
+            reconciled_hubs = session.scalars(
+                select(Hub)
+                .where(Hub.name.in_(seed_names))
+                .options(selectinload(Hub.area))
+            ).all()
+            if len(reconciled_hubs) != len(SEED_HUBS) or any(
+                hub.area is None for hub in reconciled_hubs
+            ):
+                raise
 
 
 def area_payload(area: AreaProfile | None) -> dict | None:
