@@ -43,8 +43,8 @@ def main() -> int:
     results = []
     client = AmapStaticMapClient(key=settings.amap_web_service_key)
     try:
-        for name, _city, _kind, longitude, latitude in SEED_HUBS:
-            view = default_view(longitude, latitude)
+        for seed in SEED_HUBS:
+            view = default_view(seed.longitude, seed.latitude)
             request = {
                 "center_lng": view.center_lng,
                 "center_lat": view.center_lat,
@@ -55,13 +55,13 @@ def main() -> int:
                 time.sleep(0.36)
                 traffic = client.download(StaticMapRequest(**request, traffic=True))
                 time.sleep(0.36)
-                hub_dir = output_dir / name
+                hub_dir = output_dir / seed.name
                 hub_dir.mkdir(parents=True, exist_ok=True)
                 (hub_dir / "base.png").write_bytes(base.content)
                 (hub_dir / "traffic.png").write_bytes(traffic.content)
                 ratio = changed_pixel_ratio(base.content, traffic.content)
                 results.append({
-                    "hub": name,
+                    "hub": seed.name,
                     "ok": True,
                     "size": [traffic.width, traffic.height],
                     "content_type": traffic.content_type,
@@ -70,7 +70,7 @@ def main() -> int:
                     "traffic_layer_detected": ratio > 0.00001,
                 })
             except AmapStaticMapError as exc:
-                results.append({"hub": name, "ok": False, "error": str(exc)})
+                results.append({"hub": seed.name, "ok": False, "error": str(exc)})
     finally:
         client.close()
 

@@ -14,6 +14,14 @@ from app.models import CaptureTask
 from app.settings import Settings
 
 
+def selected_hubs_match_items(task: CaptureTask | None) -> bool:
+    if task is None or not task.snapshots:
+        return False
+    snapshot_hub_ids = {snapshot.hub_id for snapshot in task.snapshots}
+    item_hub_ids = {item.hub_id for item in task.items}
+    return snapshot_hub_ids == item_hub_ids
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Safe capture-day readiness check")
     parser.add_argument("--date", required=True, type=date.fromisoformat)
@@ -66,7 +74,7 @@ def main() -> int:
             task
             and (args.expected_items is None or len(task.items) == args.expected_items)
         ),
-        "hub_snapshots_10": bool(task and len(task.snapshots) == 10),
+        "selected_hubs_match_items": selected_hubs_match_items(task),
         "worker_online": worker_age is not None and worker_age <= 15,
         "worker_last_cycle_healthy": worker_error is None,
         "map_provider_configured": Settings.configured(

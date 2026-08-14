@@ -39,7 +39,7 @@ Windows 使用已安装的 Microsoft Edge，无需另装浏览器。Docker 会�
 2. 在“实时地图”顶部切换到“百度地图”。
 3. 逐个枢纽检查彩色实时路况与蓝色矩形范围。
 4. 点击“生成百度对照图”，检查无路况图与实时路况图的差异，再点击“确认百度范围”。
-5. 10 个枢纽全部确认后，进入“典型日任务”，采集平台选“百度”，选择日期、时间和枢纽。
+5. 11 个枢纽全部确认后，进入“典型日任务”，采集平台选“百度”，选择日期、时间和枢纽。
 6. 创建任务后仍需逐站确认冻结范围。全部确认后 Worker 才会自动采集。
 
 百度和高德可在同一天分别创建任务；任务、图片目录、校准记录及 ZIP 均按平台隔离。
@@ -57,10 +57,10 @@ cd backend
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe scripts\preflight.py --date 2026-08-06 --provider baidu --expected-items 490
+.\.venv\Scripts\python.exe scripts\preflight.py --date 2026-08-15 --provider baidu --expected-items 1056
 ```
 
-报告中 `ok` 为 `true` 后再离开电脑。监督器会保持 Worker、API 和防休眠进程运行；关闭浏览器不影响采集。
+上例对应 11 个枢纽、00:00–23:45 的完整日任务；短时任务应把 `--expected-items` 改为页面显示的实际待采数量。报告中 `ok` 为 `true` 后再离开电脑。监督器会保持 Worker、API 和防休眠进程运行；关闭浏览器不影响采集。
 
 ## 6. 验收边界
 
